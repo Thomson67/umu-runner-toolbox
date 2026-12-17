@@ -110,6 +110,122 @@ class IsolationTests(unittest.TestCase):
                         self.assertIn('prefix_repaired_link=', output.getvalue())
                         self.assertIn(str(previous), output.getvalue())
 
+    def media_prefix(self, root, old_installed=False):
+        runners = root / 'runners'
+        selected = runners / 'current'
+        prefix = root / 'Game.wine'
+        for directory, arch, machine in [('system32', 'x86_64-windows', 0x8664),
+                                         ('syswow64', 'i386-windows', 0x14c)]:
+            lib = selected / 'files/lib/wine' / arch
+            lib.mkdir(parents=True)
+            (lib / 'winedmo.dll').write_bytes(self.pe(machine))
+            default = selected / 'files/share/default_pfx/drive_c/windows' / directory
+            default.mkdir(parents=True)
+            (default / 'winedmo.dll').symlink_to('../../../../../lib/wine/' + arch + '/winedmo.dll')
+            win = prefix / 'drive_c/windows' / directory
+            win.mkdir(parents=True)
+            previous = runners / 'previous/files/lib/wine' / arch / 'winegstreamer.dll'
+            if old_installed:
+                previous.parent.mkdir(parents=True)
+                previous.write_bytes(b'old media')
+            (win / 'winegstreamer.dll').symlink_to(previous)
+        return prefix, runners, selected
+
+    def test_media_links_retired_on_winedmo_runner_with_or_without_previous_runner(self):
+        for old in (True, False):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as folder:
+                prefix, runners, selected = self.media_prefix(Path(folder), old)
+                windows = prefix / 'drive_c/windows'
+                unrelated = windows / 'winegstreamer.dll'
+                unrelated.write_bytes(b'local')
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    isolation.isolate(prefix, runners, selected)
+                    isolation.isolate(prefix, runners, selected)
+                self.assertEqual(output.getvalue().count('prefix_removed_stale_media_link='), 2)
+                for directory in ('system32', 'syswow64'):
+                    self.assertEqual(list((windows / directory).iterdir()), [])
+                    default = selected / 'files/share/default_pfx/drive_c/windows' / directory
+                    self.assertTrue((default / 'winedmo.dll').is_file())
+                previous = list((runners / 'previous').rglob('winegstreamer.dll'))
+                self.assertEqual([x.read_bytes() for x in previous], [b'old media'] * (2 if old else 0))
+                self.assertEqual(unrelated.read_bytes(), b'local')
+
+    def test_existing_media_replacement_is_used_before_retiring_link(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prefix, runners, selected = self.media_prefix(Path(folder), True)
+            dll = selected / 'files/lib/wine/x86_64-windows/winegstreamer.dll'
+            dll.write_bytes(self.pe(0x8664))
+            isolation.isolate(prefix, runners, selected)
+            repaired = prefix / 'drive_c/windows/system32/winegstreamer.dll'
+            self.assertEqual(repaired.read_bytes(), dll.read_bytes())
+            self.assertFalse(repaired.is_symlink())
+            self.assertFalse(repaired.samefile(dll))
+
+    def test_missing_media_link_keeps_preflight_strict(self):
+        for reason in ('no-default', 'wrong-arch', 'broken-default', 'bad-gstreamer',
+                       'old-layout', 'wrong-dir', 'other-dll', 'same-runner', 'no-runner'):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                prefix, runners, selected = self.media_prefix(Path(folder))
+                win = prefix / 'drive_c/windows/system32'
+                link = win / 'winegstreamer.dll'
+                lib = selected / 'files/lib/wine/x86_64-windows'
+                default = selected / 'files/share/default_pfx/drive_c/windows/system32'
+                if reason == 'no-default':
+                    (default / 'winedmo.dll').unlink()
+                elif reason == 'wrong-arch':
+                    (lib / 'winedmo.dll').write_bytes(self.pe(0x14c))
+                elif reason == 'broken-default':
+                    (default / link.name).symlink_to(lib / link.name)
+                elif reason == 'bad-gstreamer':
+                    (lib / link.name).write_bytes(b'invalid')
+                elif reason == 'old-layout':
+                    link.unlink()
+                    link.symlink_to(runners / 'previous/other/winegstreamer.dll')
+                elif reason == 'wrong-dir':
+                    link.rename(win.parent / link.name)
+                elif reason == 'other-dll':
+                    (win / 'unknown.dll').symlink_to(runners / 'previous/files/lib/wine/x86_64-windows/unknown.dll')
+                elif reason == 'same-runner':
+                    link.unlink()
+                    link.symlink_to(lib / link.name)
+                elif reason == 'no-runner':
+                    selected = None
+                links = {p: p.readlink() for p in win.parent.rglob('*.dll')}
+                with self.assertRaisesRegex(ValueError, 'broken runner file link'):
+                    isolation.isolate(prefix, runners, selected)
+                for path, target in links.items():
+                    self.assertEqual(path.readlink(), target)
+
+    def test_existing_foreign_module_wrong_selected_arch_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prefix, runners, selected = self.media_prefix(Path(folder), True)
+            lib = selected / 'files/lib/wine/x86_64-windows'
+            (lib / 'winegstreamer.dll').write_bytes(self.pe(0x14c))
+            with self.assertRaisesRegex(ValueError, 'no compatible module'):
+                isolation.isolate(prefix, runners, selected)
+            self.assertTrue((prefix / 'drive_c/windows/system32/winegstreamer.dll').is_symlink())
+
+    def test_existing_foreign_font_prefers_selected_private_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            runners = root / 'custom'
+            selected = runners / 'current'
+            font = selected / 'files/share/fonts/example.ttf'
+            font.parent.mkdir(parents=True)
+            font.write_bytes(b'OTTOnew')
+            previous = runners / 'old/share/fonts/example.ttf'
+            previous.parent.mkdir(parents=True)
+            previous.write_bytes(b'OTTOold')
+            prefix = root / 'Test.wine'
+            link = prefix / 'drive_c/windows/Fonts/example.ttf'
+            link.parent.mkdir(parents=True)
+            link.symlink_to(previous)
+            isolation.isolate(prefix, runners, selected)
+            self.assertEqual(link.read_bytes(), b'OTTOnew')
+            self.assertFalse(link.samefile(font))
+            self.assertEqual(previous.read_bytes(), b'OTTOold')
+
     def test_theme_resource_link_in_nested_windows_directory_is_repaired(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); runners = root / 'runners'; selected = runners / 'GE-Proton11-7-UMU'
@@ -291,7 +407,7 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(original.read_bytes(), b'unchanged')
             self.assertFalse(list(windows.glob('.umu-detach-*')))
 
-    def test_existing_old_runner_file_is_preserved_instead_of_using_selected_replacement(self):
+    def test_existing_runner_cannot_override_selected_replacement(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); runners = root / 'runners'
             selected = runners / 'current'; selected.mkdir(parents=True)
@@ -302,7 +418,8 @@ class IsolationTests(unittest.TestCase):
             prefix = root / 'Game.wine'; windows = prefix / 'drive_c/windows'; windows.mkdir(parents=True)
             link = windows / 'winhlp32.exe'; link.symlink_to(previous)
             isolation.isolate(prefix, runners, selected)
-            self.assertEqual(link.read_bytes(), b'old valid contents')
+            self.assertEqual(link.read_bytes(), self.pe(0x14c))
+            self.assertFalse(link.samefile(candidate))
             self.assertEqual(previous.read_bytes(), b'old valid contents')
 
     def test_selected_runner_outside_managed_root_or_alias_is_refused(self):

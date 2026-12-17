@@ -213,3 +213,12 @@ class SessionTest(unittest.TestCase):
             self.assertEqual((pfx/'drive_c/save').readlink(),target)
             self.assertEqual((pfx/'drive_c/tools/autorun.cmd').read_text(),'game script')
             self.assertEqual(autorun.stat().st_mode & 0o777, 0)
+            os.environ.pop('WINEPREFIX')
+            os.environ.pop('LD_PRELOAD')
+            with patch.object(session.sp, 'run') as check:
+                session.player(['Example.wsquashfs', str(seed), str(game), work, 'umu-run',
+                                'demo.exe', 'drive_c/save', 'Artitux.so'])
+                check.assert_called_once()
+                self.assertEqual(check.call_args.args[0][3], pfx)
+                self.assertEqual(check.call_args.args[0][-2:], ['--selected-runner', work])
+                self.assertTrue(check.call_args.kwargs['check'])

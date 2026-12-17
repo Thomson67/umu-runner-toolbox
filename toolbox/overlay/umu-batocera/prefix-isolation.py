@@ -21,11 +21,36 @@ def pe_machine(path):
         return int.from_bytes(pe[4:6], 'little') if pe[:4] == b'PE\0\0' and len(pe) == 6 else None
 
 
-def runner_file_source(path, runners, selected_runner=None):
+def retired_winegstreamer(path, windows, selected_runner, arch, expected):
+    """Check that the selected distribution deliberately retired this DLL."""
+    directory = 'system32' if arch == 'x86_64-windows' else 'syswow64'
+    if path != windows / directory / 'winegstreamer.dll':
+        return False
+    bases = (selected_runner / 'files', selected_runner, selected_runner / 'dist')
+    # Never treat broken, redirected or incompatible replacements as absent.
+    for base in bases:
+        for folder in (base / 'lib/wine' / arch,
+                       base / 'share/default_pfx/drive_c/windows' / directory):
+            if os.path.lexists(folder / path.name):
+                return False
+    for base in bases:
+        module = base / 'lib/wine' / arch / 'winedmo.dll'
+        default = base / 'share/default_pfx/drive_c/windows' / directory / module.name
+        if (module.is_file() and module.resolve() == module and
+                default.resolve() == module and pe_machine(module) == expected):
+            return True
+    return False
+
+
+def runner_file_source(path, runners, selected_runner=None, windows=None):
     origin = path.resolve()
-    if origin.is_file():
-        return origin
     parts = origin.relative_to(runners).parts
+    if not parts:
+        raise ValueError(f'broken runner file link: {path} -> {origin}')
+    runner = runners / parts[0]
+    foreign = selected_runner is not None and runner != selected_runner
+    if not foreign and origin.is_file():
+        return origin
     layout = parts[1:]
     if layout[:1] in (('files',), ('dist',)):
         layout = layout[1:]
@@ -36,10 +61,9 @@ def runner_file_source(path, runners, selected_runner=None):
                   and layout[2] in ('i386-windows', 'x86_64-windows')
                   and layout[3].casefold() == path.name.casefold())
     if recognized:
-        runner = runners / parts[0]
-        # Preserve the existing same-runner Wine -> Proton layout repair.
+        # Never let another installed runner win the same-runner layout repair.
         candidate = runner / 'files' / Path(*layout)
-        if (parts[1:3] == ('lib', 'wine') and runner.resolve() == runner
+        if (not foreign and parts[1:3] == ('lib', 'wine') and runner.resolve() == runner
                 and candidate.is_file() and candidate.resolve() == candidate):
             return candidate
         if selected_runner is not None:
@@ -49,15 +73,25 @@ def runner_file_source(path, runners, selected_runner=None):
                 if (candidate.is_file() and candidate.resolve() == candidate
                         and pe_machine(candidate) == expected):
                     return candidate
+            if (foreign and windows is not None and path.name == 'winegstreamer.dll'
+                    and (not origin.exists() or origin.is_file())
+                    and retired_winegstreamer(path, windows, selected_runner, layout[2], expected)):
+                # The replacement has its own DLL name. Never rename or copy it here.
+                return None
+            if foreign and origin.is_file():
+                raise ValueError(f'no compatible module in selected runner {selected_runner}: {path} -> {origin}')
+    # Preserve nonstandard private resources we cannot identify as Wine modules.
+    if origin.is_file():
+        return origin
     raise ValueError(f'broken runner file link: {path} -> {origin}')
 
 
-def missing_runner_font(path, windows, runners):
-    """Only identify dangling font links in Wine's Fonts directory."""
+def runner_font(path, windows, runners, selected_runner):
+    """Only consider Wine font links from another runner or a missing file."""
     if path.parent != windows / 'Fonts' or path.suffix.lower() not in ('.ttf', '.ttc', '.otf'):
         return False
     origin = path.resolve()
-    if origin.exists() or not origin.is_relative_to(runners):
+    if not origin.is_relative_to(runners) or (origin.exists() and origin.is_relative_to(selected_runner)):
         return False
     parts = origin.relative_to(runners).parts
     layout = parts[1:]
@@ -113,12 +147,12 @@ def isolate(prefix, runners, selected_runner=None):
                 shared = not path.is_symlink() and path.stat().st_nlink > 1
                 if not linked and not shared:
                     continue
-                if linked and selected_runner is not None and missing_runner_font(path, windows, runners):
-                    # An absent font link has no data to preserve. If the current
-                    # runner does not ship it, let Wine use its font fallbacks.
+                if linked and selected_runner is not None and runner_font(path, windows, runners, selected_runner):
                     origin = replacement_font(path, selected_runner)
+                    if origin is None and path.is_file():
+                        origin = path.resolve()
                 else:
-                    origin = runner_file_source(path, runners, selected_runner) if linked else path.resolve()
+                    origin = runner_file_source(path, runners, selected_runner, windows) if linked else path.resolve()
                 plan.append((path, origin, shared, path.resolve()))
             except (OSError, ValueError, RuntimeError) as error:
                 problems.append(str(error))
@@ -129,8 +163,11 @@ def isolate(prefix, runners, selected_runner=None):
     # must not leave a partially repaired maintenance prefix.
     for path, origin, shared, previous in plan:
         if origin is None:
+            if not path.is_symlink() or path.resolve() != previous:
+                raise ValueError(f'runner link changed during preflight: {path}')
             path.unlink()
-            print(f'prefix_removed_stale_font_link={path} previous_target={previous}', flush=True)
+            kind = 'media' if path.name == 'winegstreamer.dll' else 'font'
+            print(f'prefix_removed_stale_{kind}_link={path} previous_target={previous}', flush=True)
             continue
         fd, temporary = tempfile.mkstemp(prefix='.umu-detach-', dir=path.parent)
         os.close(fd)

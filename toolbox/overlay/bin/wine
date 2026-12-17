@@ -129,7 +129,7 @@ unprotect_umu_runners() {
     UMU_PROTECTED_MOUNTS=()
 }
 
-log "===== Batocera UMU runner v3.10.20 ====="
+log "===== Batocera UMU runner v3.10.22 ====="
 log "date=$(date -Is 2>/dev/null || date)"
 log "uid=$(id)"
 log "runner=$RUNNER_DIR"
@@ -1651,8 +1651,24 @@ if [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
     fi
 fi
 
-if ! python3 "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$EFFECTIVE_WINEPREFIX" \
-    --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" >>"$LOG" 2>&1; then
+# Check the actual Proton prefix, including executable-based discovery. A fresh
+# standalone compatdata directory has no pfx yet. Never treat an empty path as cwd.
+isolate_application_prefix() {
+    local target="$PREFIX/pfx"
+    if [ -n "$EMBEDDED_PREFIX" ]; then
+        target="$PFX_BIND_SOURCE"
+    elif [ -L "$target" ]; then
+        [ "$target" -ef "$PREFIX" ] || { log "ERROR: redirected standalone prefix: $target"; return 1; }
+        target="$PREFIX"
+    elif [ ! -e "$target" ]; then
+        return 0
+    fi
+    [ -n "$target" ] && [ -d "$target" ] || return 1
+    python3 "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$target" \
+        --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" >>"$LOG" 2>&1
+}
+
+if ! isolate_application_prefix; then
     log "FATAL: prefix isolation failed; launch refused"
     exit 94
 fi

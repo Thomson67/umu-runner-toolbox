@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.13.22-xorg.1"
-INTEGRATION_VERSION="3.10.21"
+TOOLBOX_VERSION="0.13.22-xorg.2"
+INTEGRATION_VERSION="3.10.22"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"
@@ -339,16 +339,19 @@ manifest_files() {
 }
 
 write_manifest() {
-    local r="$1"
-    local m
+    local r="$1" m tmp p
     m="$(runner_manifest_path "$r")"
-    mkdir -p "$(dirname "$m")"
-    : > "$m"
+    [ ! -L "$r/umu-batocera" ] && [ ! -L "$m" ] || return 1
+    mkdir -p "$(dirname "$m")" || return 1
+    tmp="$(mktemp "$m.tmp.XXXXXX")" || return 1
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        (cd "$r" && sha256sum "$p") >> "$m" || return 1
+        (cd "$r" && sha256sum "$p") >> "$tmp" || { rm -f "$tmp"; return 1; }
     done <<< "$(manifest_files "$r")"
-    [ -s "$m" ]
+    if [ ! -s "$tmp" ] || ! chmod 644 "$tmp" || ! mv -fT "$tmp" "$m"; then
+        rm -f "$tmp"
+        return 1
+    fi
 }
 
 verify_runner_manifest() {
@@ -1077,7 +1080,8 @@ install_gdk() {
     fi
 
     candidate="$stage/candidate"
-    if ! mv "$extracted" "$candidate" || ! cp -a "$OVERLAY/." "$candidate/"; then
+    if ! mv -T "$extracted" "$candidate" || ! integration_target_ok "$candidate" ||
+       ! cp -a --remove-destination "$OVERLAY/." "$candidate/"; then
         rm -rf "$tmp" "$stage"
         msg "$(i18n runner_error "GDK-Proton")" "$(i18n runner_finalize_failed)"
         return
@@ -1248,8 +1252,12 @@ install_cachy() {
     fi
 
     candidate="$stage/candidate"
-    mv "$extracted" "$candidate"
-    cp -a "$OVERLAY/." "$candidate/"
+    if ! mv -T "$extracted" "$candidate" || ! integration_target_ok "$candidate" ||
+       ! cp -a --remove-destination "$OVERLAY/." "$candidate/"; then
+        rm -rf "$tmp" "$stage"
+        msg "$(i18n error)" "$(i18n extraction_failed)"
+        return 1
+    fi
     chmod +x "$candidate/proton" "$candidate/bin/wine" "$candidate/bin/wine64" "$candidate/bin/wineserver" "$candidate/umu-batocera/umu-root-runner.py" 2>/dev/null || true
     mkdir -p "$candidate/umu-batocera"
     cat > "$candidate/umu-batocera/runner-info" <<EOF
@@ -1269,7 +1277,7 @@ EOF
 
     if [ -e "$target" ]; then rm -rf "$tmp" "$stage"; msg "$(i18n conflict)" "$(i18n runner_conflict_body "$target")"; return; fi
     echo "$(i18n atomic_install "$name-UMU")"
-    if ! mv "$candidate" "$target"; then rm -rf "$tmp" "$stage"; msg "$(i18n runner_error "Proton-CachyOS")" "$(i18n runner_finalize_failed)"; return; fi
+    if ! mv -T -n "$candidate" "$target" || [ -e "$candidate" ]; then rm -rf "$tmp" "$stage"; msg "$(i18n runner_error "Proton-CachyOS")" "$(i18n runner_finalize_failed)"; return; fi
     rm -rf "$tmp" "$stage"
     log "Installed immutable ${name}-UMU provider=Proton-CachyOS asset=SLR-x86_64"
     msg "$(i18n runner_installed)" "$(i18n runner_installed_build_body "$name-UMU" "Proton-CachyOS" "SLR x86_64")"
@@ -1406,8 +1414,12 @@ install_em() {
     fi
 
     candidate="$stage/candidate"
-    mv "$extracted" "$candidate"
-    cp -a "$OVERLAY/." "$candidate/"
+    if ! mv -T "$extracted" "$candidate" || ! integration_target_ok "$candidate" ||
+       ! cp -a --remove-destination "$OVERLAY/." "$candidate/"; then
+        rm -rf "$tmp" "$stage"
+        msg "$(i18n error)" "$(i18n extraction_failed)"
+        return 1
+    fi
     chmod +x "$candidate/proton" "$candidate/bin/wine" "$candidate/bin/wine64" "$candidate/bin/wineserver" "$candidate/umu-batocera/umu-root-runner.py" 2>/dev/null || true
     mkdir -p "$candidate/umu-batocera"
     cat > "$candidate/umu-batocera/runner-info" <<EOF
@@ -1428,7 +1440,7 @@ EOF
 
     if [ -e "$target" ]; then rm -rf "$tmp" "$stage"; msg "$(i18n conflict)" "$(i18n runner_conflict_body "$target")"; return; fi
     echo "$(i18n atomic_install "$name-UMU")"
-    if ! mv "$candidate" "$target"; then rm -rf "$tmp" "$stage"; msg "$(i18n runner_error "Proton-EM")" "$(i18n runner_finalize_failed)"; return; fi
+    if ! mv -T -n "$candidate" "$target" || [ -e "$candidate" ]; then rm -rf "$tmp" "$stage"; msg "$(i18n runner_error "Proton-EM")" "$(i18n runner_finalize_failed)"; return; fi
     rm -rf "$tmp" "$stage"
     log "Installed immutable ${name}-UMU provider=Proton-EM tag=$tag"
     msg "$(i18n runner_installed)" "$(i18n runner_installed_release_body "$name-UMU" "Proton-EM" "$tag")"
@@ -1561,8 +1573,12 @@ install_dw() {
     fi
 
     candidate="$stage/candidate"
-    mv "$extracted" "$candidate"
-    cp -a "$OVERLAY/." "$candidate/"
+    if ! mv -T "$extracted" "$candidate" || ! integration_target_ok "$candidate" ||
+       ! cp -a --remove-destination "$OVERLAY/." "$candidate/"; then
+        rm -rf "$tmp" "$stage"
+        msg "$(i18n error)" "$(i18n extraction_failed)"
+        return 1
+    fi
     chmod +x "$candidate/proton" "$candidate/bin/wine" "$candidate/bin/wine64" "$candidate/bin/wineserver" "$candidate/umu-batocera/umu-root-runner.py" 2>/dev/null || true
     mkdir -p "$candidate/umu-batocera"
     cat > "$candidate/umu-batocera/runner-info" <<EOF
@@ -1583,7 +1599,7 @@ EOF
 
     if [ -e "$target" ]; then rm -rf "$tmp" "$stage"; msg "$(i18n conflict)" "$(i18n runner_conflict_body "$target")"; return; fi
     echo "$(i18n atomic_install "$name-UMU")"
-    if ! mv "$candidate" "$target"; then rm -rf "$tmp" "$stage"; msg "$(i18n runner_error "DW-Proton")" "$(i18n runner_finalize_failed)"; return; fi
+    if ! mv -T -n "$candidate" "$target" || [ -e "$candidate" ]; then rm -rf "$tmp" "$stage"; msg "$(i18n runner_error "DW-Proton")" "$(i18n runner_finalize_failed)"; return; fi
     rm -rf "$tmp" "$stage"
     log "Installed immutable ${name}-UMU provider=DW-Proton tag=$tag"
     msg "$(i18n runner_installed)" "$(i18n runner_installed_release_body "$name-UMU" "DW-Proton" "$tag")"
@@ -1784,11 +1800,12 @@ Pour remplacer exceptionnellement ce runner, archivez-le d'abord depuis le menu 
     fi
 
     candidate="$stage/candidate"
-    mv "$extracted" "$candidate"
-
-    # Overlay only adds Batocera integration files. Existing upstream files are
-    # never taken from another installed runner.
-    cp -a "$OVERLAY/." "$candidate/"
+    if ! mv -T "$extracted" "$candidate" || ! integration_target_ok "$candidate" ||
+       ! cp -a --remove-destination "$OVERLAY/." "$candidate/"; then
+        rm -rf "$tmp" "$stage"
+        msg "$(i18n error)" "$(i18n extraction_failed)"
+        return 1
+    fi
     chmod +x "$candidate/proton" "$candidate/bin/wine" "$candidate/bin/wine64" \
         "$candidate/bin/wineserver" "$candidate/umu-batocera/umu-root-runner.py" 2>/dev/null || true
 
@@ -1828,7 +1845,7 @@ EOF
     fi
 
     echo "$(i18n atomic_install "$tag-UMU")"
-    if ! mv "$candidate" "$target"; then
+    if ! mv -T -n "$candidate" "$target" || [ -e "$candidate" ]; then
         rm -rf "$tmp" "$stage"
         msg "$(i18n runner_error "GE-Proton")" "$(i18n install_finalize_safe_failed)"
         return
@@ -1850,6 +1867,15 @@ list_runners() {
     msg "$(i18n runner_list_title)" "$out"
 }
 
+# A redirected destination directory would update a different runner.
+integration_target_ok() {
+    local base="$1" dir
+    for dir in "$base" "$base/bin" "$base/umu-batocera" "$base/umu-batocera/data"; do
+        [ ! -L "$dir" ] || return 1
+    done
+    [ ! -L "$base/umu-batocera/runner-info" ] && [ ! -L "$base/umu-batocera/integrity.sha256" ]
+}
+
 upgrade_integration() {
     local auto="${1:-0}"
     local runners r base changed=0 skipped="" upgraded="" failed="" tmpstage
@@ -1869,14 +1895,14 @@ upgrade_integration() {
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         base="$CUSTOM_DIR/$r"
-        if [ -L "$(runner_state_path "$base")" ] || [ -L "$(runner_manifest_path "$base")" ]; then
+        if ! integration_target_ok "$base"; then
             skipped="$skipped$r : METADONNEES PARTAGEES (migration ignoree)\n"; continue
         fi
         if [ ! -s "$(runner_manifest_path "$base")" ]; then skipped="$skipped$r : NON MANAGE\n"; continue; fi
         if ! verify_runner_manifest "$base"; then skipped="$skipped$r : MODIFIE (refuse)\n"; continue; fi
         if runner_has_runtime_mount "$base"; then skipped="$skipped$r : PROTECTION RUNTIME ACTIVE/ORPHELINE (migration reportee)\n"; continue; fi
 
-        tmpstage="$(mktemp -d "$RUNNER_STAGING_ROOT/integration.XXXXXX")" || { failed="$failed$r : impossible de creer le staging\n"; continue; }
+        tmpstage="$(mktemp -d "$base/.umu-integration.XXXXXX")" || { failed="$failed$r : impossible de creer le staging\n"; continue; }
         mkdir -p "$tmpstage/bin" "$tmpstage/umu-batocera/data"
         if ! cp -a "$OVERLAY/bin/wine" "$tmpstage/bin/wine" ||
            ! cp -a "$OVERLAY/bin/wine64" "$tmpstage/bin/wine64" ||
@@ -1889,14 +1915,14 @@ upgrade_integration() {
             failed="$failed$r : preparation des fichiers d'integration impossible\n"; rm -rf "$tmpstage"; continue
         fi
         mkdir -p "$base/umu-batocera/data"
-        if ! cp -a "$tmpstage/bin/wine" "$base/bin/wine" ||
-           ! cp -a "$tmpstage/bin/wine64" "$base/bin/wine64" ||
-           ! cp -a "$tmpstage/bin/wineserver" "$base/bin/wineserver" ||
-           ! cp -a "$tmpstage/umu-batocera/prefix-isolation.py" "$base/umu-batocera/prefix-isolation.py" ||
-           ! cp -a "$tmpstage/umu-batocera/runtime-prefix.py" "$base/umu-batocera/runtime-prefix.py" ||
-           ! cp -a "$tmpstage/umu-batocera/umu-root-runner.py" "$base/umu-batocera/umu-root-runner.py" ||
-           ! cp -a "$tmpstage/umu-batocera/umu-gameid-resolver.py" "$base/umu-batocera/umu-gameid-resolver.py" ||
-           ! cp -a "$tmpstage/umu-batocera/data/umu-database.csv" "$base/umu-batocera/data/umu-database.csv"; then
+        if ! mv -fT "$tmpstage/bin/wine" "$base/bin/wine" ||
+           ! mv -fT "$tmpstage/bin/wine64" "$base/bin/wine64" ||
+           ! mv -fT "$tmpstage/bin/wineserver" "$base/bin/wineserver" ||
+           ! mv -fT "$tmpstage/umu-batocera/prefix-isolation.py" "$base/umu-batocera/prefix-isolation.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/runtime-prefix.py" "$base/umu-batocera/runtime-prefix.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/umu-root-runner.py" "$base/umu-batocera/umu-root-runner.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/umu-gameid-resolver.py" "$base/umu-batocera/umu-gameid-resolver.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/data/umu-database.csv" "$base/umu-batocera/data/umu-database.csv"; then
             failed="$failed$r : ecriture des fichiers d'integration impossible\n"; rm -rf "$tmpstage"; continue
         fi
         rm -rf "$tmpstage"
@@ -2407,11 +2433,16 @@ delete_installed_runner() {
         read -r choice
     fi
     [ -n "$choice" ] || return
-    if [ ! -d "$CUSTOM_DIR/$choice" ]; then
+    if ! grep -Fxq -- "$choice" <<< "$runners" || [ -L "$CUSTOM_DIR/$choice" ] ||
+       [ ! -d "$CUSTOM_DIR/$choice" ] || runner_has_runtime_mount "$CUSTOM_DIR/$choice"; then
         msg "$(i18n error)" "$(i18n runner_not_found "$choice")"
         return
     fi
     yesno "$(i18n confirm_delete)" "$(i18n delete_confirm_body "$CUSTOM_DIR/$choice")" || return
+    if umu_uninstall_active || runner_has_runtime_mount "$CUSTOM_DIR/$choice"; then
+        msg "$(i18n deletion_refused)" "$(i18n delete_active)"
+        return
+    fi
     if rm -rf --one-file-system "$CUSTOM_DIR/$choice"; then
         log "Runner deleted by user: $choice"
         msg "$(i18n runner_deleted)" "$(i18n runner_deleted_body "$choice")"
@@ -2664,10 +2695,7 @@ toolbox_files_cleanup() {
 }
 
 umu_uninstall_active() {
-    if pgrep -f '/userdata/system/umu/umu-run|umu-root-runner\.py' >/dev/null 2>&1; then
-        return 0
-    fi
-    if pgrep -f "$CUSTOM_DIR/\(GE-Proton\|GDK-Proton\|Proton-CachyOS-\|proton-EM-\|dwproton-\).*[-]UMU" >/dev/null 2>&1; then
+    if umu_process_active; then
         return 0
     fi
     if command -v findmnt >/dev/null 2>&1 && findmnt -rn 2>/dev/null | grep -Eq '/userdata/system/umu/(merged-prefixes|materialized-prefixes|gameviews|test7-prefixes|test7-gameviews|compatdata)|/userdata/system/wine/custom/(GE-Proton|GDK-Proton|Proton-CachyOS-|proton-EM-|dwproton-)[^ ]*-UMU'; then

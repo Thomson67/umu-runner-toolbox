@@ -282,7 +282,8 @@ def player(args):
         base.parent.mkdir(exist_ok=True)
         name = Path(game).name
         # The gameview uses the basename of the game's directory in drive_c.
-        if not base.exists():
+        reuse_prefix = base.exists()
+        if not reuse_prefix:
             with tempfile.TemporaryDirectory(dir=base.parent) as tmp:
                 stage = Path(tmp)/'compat'
                 pfx = stage/'pfx'
@@ -302,6 +303,8 @@ def player(args):
                         shutil.copyfile(src,stage/meta)
                 stage.rename(base)
         pfx = base/'pfx'
+        if base.is_symlink() or pfx.is_symlink() or (pfx/'drive_c').is_symlink():
+            raise RuntimeError('Préfixe privé redirigé')
         drive = pfx/'drive_c'/name
         if not drive.is_symlink():
             raise RuntimeError('Vue du jeu absente dans le préfixe privé')
@@ -312,6 +315,12 @@ def player(args):
         target = Path('/userdata/saves/windows')/Path(anchor).stem
         if not savedir.is_symlink() or savedir.resolve() != target.resolve() or not os.access(target,os.W_OK):
             raise RuntimeError(f'SAVEDIR natif inaccessible en écriture : {savedir}')
+        # A persistent private prefix can still contain links from an older
+        # session. The outer isolation check only saw the materialized seed.
+        if reuse_prefix:
+            helper = HERE.parent/'overlay/umu-batocera/prefix-isolation.py'
+            sp.run([sys.executable, '-I', helper, pfx, '--runners', Path(runner).parent,
+                    '--selected-runner', runner], check=True)
     # Proton must be able to populate links from its own distribution. Remove
     # runner DLL symlinks in this private copy if Wine cannot see their targets.
     for arch, sub in [('x86_64','system32'),('i386','syswow64')]:

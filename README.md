@@ -7,15 +7,17 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 **UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
 
 Current stable version: **v0.13.21**
-Runner integration version: **v3.10.21**
+Runner integration version: **v3.10.22**
 
 ## Batocera 43.1 Xorg test build
 
-To install **v0.13.22-xorg.1**, close any running UMU games and run this command over SSH on Batocera.
+To install **v0.13.22-xorg.2**, close any running UMU games and run this command over SSH on Batocera.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-xorg-43.1/install.sh | UMU_INSTALL_CHANNEL=test-xorg-43.1 bash
 ```
+
+This build checks the prefix actually used at launch and keeps other runners’ bottles separate. Wine module links from a previous runner use the selected runner’s matching architecture, even when the previous runner is still installed. A runner that ships `winedmo.dll` in its default prefix and has retired `winegstreamer.dll` no longer needs the previous runner’s media links. Unresolved modules still stop the launch before changes are applied.
 
 ## Artitux and LinUwUx
 

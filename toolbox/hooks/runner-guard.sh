@@ -52,7 +52,16 @@ gameStart)
                log "isolation_selected_runner=$selected"
            fi ;;
     esac
-    for prefix in "$rom" /userdata/system/wine-bottles/windows/*/"${rom##*/}.wine"; do
+    # Other runners may have bottles with the exact same game name.
+    prefixes=("$rom")
+    if [ "${#isolation_args[@]}" -ne 0 ] && [ -n "$rom" ]; then
+        bottle="/userdata/system/wine-bottles/windows/$selected/${rom##*/}.wine"
+        if [ ! -L "$bottle" ] && [ ! -L "${bottle%/*}" ]; then
+            prefixes+=("$bottle")
+        fi
+    fi
+    for prefix in "${prefixes[@]}"; do
+        [ -n "$prefix" ] || continue
         [ -d "$prefix/drive_c/windows" ] || continue
         python3 "$HELPER" "$prefix" --runners "$ROOT" "${isolation_args[@]}" >>"$LOG" 2>&1 || { log "ERROR isolation=$prefix"; exit 1; }
     done
