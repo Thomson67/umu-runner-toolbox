@@ -56,6 +56,16 @@ case " ${*:-} " in
         fi
 
         if [ -n "$state" ]; then
+            art_owner="$(sed -n '6p' "$state")"
+            art_stop="/userdata/system/umu/artitux-session/stop-$art_owner"
+            if [ -f "$art_stop" ]; then
+                case " $* " in
+                    *" -k "*) printf stop >> "$art_stop"; exit 0 ;;
+                    *" -w "*) python3 "$RUNNER_DIR/umu-batocera/runtime-prefix.py" wait-owner \
+                          --state-file "$state" --pid "$art_owner" --owner-token "$(sed -n '7p' "$state")"
+                        exit $? ;;
+                esac
+            fi
             mapped_prefix="$(sed -n '4p' "$state" 2>/dev/null)"
             mapped_runner="$(sed -n '5p' "$state" 2>/dev/null)"
             if [ "$mapped_runner" = "$RUNNER_DIR" ] && [ -d "$mapped_prefix" ]; then

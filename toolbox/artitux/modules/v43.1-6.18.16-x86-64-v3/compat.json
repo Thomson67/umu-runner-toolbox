@@ -1,0 +1,13 @@
+{
+  "version": "43.1 2026/05/28 21:53",
+  "arch": "x86-64-v3",
+  "kernel": "6.18.16",
+  "machine": "x86_64",
+  "vendor": "AuthenticAMD",
+  "flag": "svm",
+  "vermagic": "6.18.16 SMP preempt mod_unload modversions",
+  "sha256": {
+    "artitux_kmod": "cc8a6224652ff41f62e69b308a55d89b5a833f9fe940b28def8908080958471e",
+    "cpuid_fault_emulation": "1de89dfe43e7b73102bc8440bd1bc928ea4981c7a43602f914d3795213793b06"
+  }
+}

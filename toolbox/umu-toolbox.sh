@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.13.20"
-INTEGRATION_VERSION="3.10.20"
+TOOLBOX_VERSION="0.13.21"
+INTEGRATION_VERSION="3.10.21"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"
@@ -1869,6 +1869,9 @@ upgrade_integration() {
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         base="$CUSTOM_DIR/$r"
+        if [ -L "$(runner_state_path "$base")" ] || [ -L "$(runner_manifest_path "$base")" ]; then
+            skipped="$skipped$r : METADONNEES PARTAGEES (migration ignoree)\n"; continue
+        fi
         if [ ! -s "$(runner_manifest_path "$base")" ]; then skipped="$skipped$r : NON MANAGE\n"; continue; fi
         if ! verify_runner_manifest "$base"; then skipped="$skipped$r : MODIFIE (refuse)\n"; continue; fi
         if runner_has_runtime_mount "$base"; then skipped="$skipped$r : PROTECTION RUNTIME ACTIVE/ORPHELINE (migration reportee)\n"; continue; fi

@@ -1,0 +1,28 @@
+--- a/cpuid_fault_emulation/src/cpuid_fault_emulation.c
++++ b/cpuid_fault_emulation/src/cpuid_fault_emulation.c
+@@ -453,7 +453,7 @@
+ 	int order = get_order(sizeof(struct ProcessorStatus));
+ 	host_status_page = alloc_pages(GFP_KERNEL, order);
+ 	if (!host_status_page)
+-		goto host_status_page_failed;
++		return -ENOMEM;
+ 
+ 	unsigned long flags;
+ 	get_cpu();
+@@ -488,15 +488,11 @@
+ 	}
+ 
+ 	/* Only the guest should run this code */
++	local_irq_restore(flags);
+ 	put_cpu();
+ 
+ 	pr_info("Processor %d virtualized\n", (u32)(u64)processor_number);
+ 	return 0;
+-host_status_page_failed:
+-	local_irq_restore(flags);
+-	put_cpu();
+-
+-	return -ENOMEM;
+ }
+ 
+ static int check_svm_on_cpu(void*) {

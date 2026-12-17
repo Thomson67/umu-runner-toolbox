@@ -1,0 +1,163 @@
+from contextlib import ExitStack
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+path = Path(__file__).resolve().parents[1]/'toolbox/artitux/session.py'
+spec = importlib.util.spec_from_file_location('artitux',path)
+session = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(session)
+
+
+class SessionTest(unittest.TestCase):
+    def test_library_selection(self):
+        wrapper = (path.parents[1] / "overlay/bin/wine").read_text()
+        start = wrapper.index('artitux_enabled="')
+        end = wrapper.index('if [ "$artitux_enabled" = 1 ]; then', start)
+        shell = wrapper[start:end] + '\nprintf "%s/%s" "$artitux_enabled" "$artitux_library"'
+        cases = [
+            ({}, "0/Artitux.so"),
+            ({"UMU_LINUWUX": "1"}, "1/LinUwUx.so"),
+            ({"UMU_ARTITUX": "1"}, "1/Artitux.so"),
+            ({"UMU_ARTITUX": "1", "UMU_ARTITUX_LIBRARY": "LinUwUx.so"}, "1/LinUwUx.so"),
+            ({"UMU_ARTITUX": "0", "UMU_LINUWUX": "1"}, "1/LinUwUx.so"),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                self.assertEqual(subprocess.check_output(["bash", "-uc", shell], env=env,
+                                                         text=True), expected)
+
+    def test_refuse_busy_kvm(self):
+        with tempfile.TemporaryDirectory() as work:
+            modules = Path(work)
+            (modules/'kvm_amd').mkdir()
+            (modules/'kvm_amd/refcnt').write_text('1')
+            with patch.object(session,'MODULES',modules), patch.object(session,'run') as cmd:
+                with self.assertRaises(RuntimeError), ExitStack() as fin:
+                    session.kernel(fin,modules)
+                cmd.assert_not_called()
+
+    def test_restore_after_partial_load(self):
+        with tempfile.TemporaryDirectory() as work:
+            modules = Path(work)
+            (modules/'kvm_amd').mkdir()
+            (modules/'kvm_amd/refcnt').write_text('0')
+            calls = []
+            def run(*cmd):
+                calls.append(cmd)
+                if cmd[0]=='insmod' and cmd[1].stem=='artitux_kmod':
+                    raise RuntimeError('test')
+            with patch.object(session,'MODULES',modules), patch.object(session,'run',run), patch.object(session,'unload',lambda name:calls.append(('unload',name))):
+                with self.assertRaises(RuntimeError), ExitStack() as fin:
+                    session.kernel(fin,modules)
+            self.assertEqual(calls[-2:],[('unload','cpuid_fault_emulation'),('modprobe','kvm_amd')])
+
+    def test_select_bundled_kernels(self):
+        import hashlib
+        import json
+        manifests = [(path.parent, json.loads(path.read_text()))
+                     for path in (session.HERE/'modules').glob('*/compat.json')]
+        for version, kernel in [('44 2026/11/16 19:17', '7.2.8'),
+                                ('43.1 2026/05/28 21:53', '6.18.16')]:
+            host = dict(version=version, kernel=kernel, arch='x86-64-v3',
+                        machine='x86_64', vendor='AuthenticAMD', flags=['svm'])
+            directory, spec = session.select_bundle(host, manifests)
+            for name in session.MODULE_NAMES:
+                self.assertEqual(hashlib.sha256((directory/(name+'.ko')).read_bytes()).hexdigest(),
+                                 spec['sha256'][name])
+            for key in host:
+                with self.subTest(version=version, key=key), self.assertRaises(RuntimeError):
+                    session.select_bundle({**host, key: [] if key=='flags' else 'unknown'}, manifests)
+
+    def test_incompatible_popup_before_kernel_setup(self):
+        import sys
+        with patch.object(sys,'argv',['session.py','--check-host']), patch.object(session,'modules_for_host',side_effect=RuntimeError('CPU incompatible')), patch.object(session.shutil,'which',return_value='/usr/bin/yad'), patch.object(session.sp,'run') as command, patch.object(session,'kernel') as kernel:
+            command.return_value.returncode = 0
+            self.assertEqual(session.main(),78)
+            self.assertIn('CPU incompatible',command.call_args.args[0])
+            self.assertEqual(command.call_args.args[0][0],'yad')
+            kernel.assert_not_called()
+
+    def test_native_savedir_optional_in_both_formats(self):
+        with tempfile.TemporaryDirectory() as work:
+            seed = Path(work)
+            game = seed/'drive_c/game'
+            for ext in ('.wine','.wsquashfs'):
+                for config in ('DIR=drive_c/game\n','SAVEDIR=\n','SAVEDIR=   \r\n', 'SAVEDIR=drive_c/users/user/Documents\n'):
+                    with self.subTest(ext=ext, config=config):
+                        (seed/'autorun.cmd').write_text(config)
+                        self.assertEqual(session.native_savedir(seed,game,'Example'+ext),'')
+            dest = seed/'drive_c/users/player'
+            dest.parent.mkdir(parents=True)
+            dest.symlink_to('/userdata/saves/windows/Example')
+            (seed/'autorun.cmd').write_text('SAVEDIR=drive_c/users/player/\n')
+            self.assertEqual(session.native_savedir(seed,game,'Example.wsquashfs'),'drive_c/users/player/')
+
+    def test_player_uses_runner_prefix_without_a_savedir(self):
+        import os
+        with tempfile.TemporaryDirectory() as work, ExitStack() as fin:
+            root = Path(work)
+            seed = root/'materialized'
+            game = seed/'drive_c/game'
+            game.mkdir(parents=True)
+            (game/'demo.exe').touch()
+            (game/'Artitux.so').write_bytes(b'fixture')
+            base = root/'compat'
+            base.mkdir()
+            # Simulate the shared directory identity of a bind without root.
+            (base/'pfx').symlink_to(seed)
+            config = {'WINEPREFIX':str(base),'XDG_RUNTIME_DIR':work}
+            fin.enter_context(patch.dict(os.environ, config))
+            fin.callback(os.chdir,os.getcwd())
+            fin.enter_context(patch.object(session.runpy,'run_path',return_value={
+                'apply_cpu_affinity':lambda:None,'have_lzma':lambda:True}))
+            write = fin.enter_context(patch.object(Path,'write_text',autospec=True))
+            launch = fin.enter_context(patch.object(os,'execv'))
+            os.environ.pop('ARTITUX_VBS20', None)
+            for ext in ('.wine','.wsquashfs'):
+                for mode, policy in ((None,'umip'),('0','umip'),('1','umip xcr0')):
+                    with self.subTest(ext=ext, mode=mode), patch.dict(os.environ):
+                        if mode is not None:
+                            os.environ['ARTITUX_VBS20'] = mode
+                        session.player(['Example'+ext,str(seed),str(game),work,'umu-run','demo.exe','','Artitux.so'])
+                        write.assert_called_with(Path('/dev/artitux'),policy+'\n')
+                        self.assertEqual(os.environ.get('ARTITUX_VBS20'),mode)
+                        exe = Path(launch.call_args.args[1][-1])
+                        self.assertTrue(exe.samefile(game/'demo.exe'))
+                        self.assertTrue(Path(os.environ['STEAM_COMPAT_DATA_PATH'],'pfx').samefile(seed))
+
+    def test_archive_prefix_skips_private_launcher_config(self):
+        import os
+        with tempfile.TemporaryDirectory() as work, ExitStack() as fin:
+            root = Path(work)
+            seed = root/'seed'
+            game = root/'game'
+            game.mkdir()
+            (game/'demo.exe').touch()
+            (game/'Artitux.so').write_bytes(b'fixture')
+            tools_dir = seed/'drive_c/tools'
+            tools_dir.mkdir(parents=True)
+            (tools_dir/'autorun.cmd').write_text('game script')
+            autorun = seed/'autorun.cmd'
+            autorun.write_text('SAVEDIR=drive_c/save\n')
+            autorun.chmod(0)
+            target = Path('/userdata/saves/windows/Example')
+            (seed/'drive_c/save').symlink_to(target)
+            fin.enter_context(patch.dict(os.environ, {'HOME':work, 'XDG_RUNTIME_DIR':work}, clear=True))
+            fin.callback(os.chdir,os.getcwd())
+            fin.enter_context(patch.object(session.runpy,'run_path',return_value={
+                'apply_cpu_affinity':lambda:None,'have_lzma':lambda:True}))
+            fin.enter_context(patch.object(os,'access', return_value=True))
+            fin.enter_context(patch.object(Path,'write_text',autospec=True))
+            launch = fin.enter_context(patch.object(os,'execv'))
+            session.player(['Example.wsquashfs',str(seed),str(game),work,'umu-run',
+                            'demo.exe','drive_c/save','Artitux.so'])
+            launch.assert_called_once()
+            pfx = Path(os.environ['WINEPREFIX'])/'pfx'
+            self.assertFalse(os.path.lexists(pfx/'autorun.cmd'))
+            self.assertEqual((pfx/'drive_c/save').readlink(),target)
+            self.assertEqual((pfx/'drive_c/tools/autorun.cmd').read_text(),'game script')
+            self.assertEqual(autorun.stat().st_mode & 0o777, 0)

@@ -302,6 +302,15 @@ if [ -z "$exe" ]; then
     exit "$maintenance_rc"
 fi
 
+artitux_enabled="${UMU_ARTITUX:-${ARTITUX:-0}}"
+artitux_library="${UMU_ARTITUX_LIBRARY:-Artitux.so}"
+if [ "${UMU_LINUWUX:-0}" = 1 ]; then
+    artitux_enabled=1
+    artitux_library=LinUwUx.so
+fi
+if [ "$artitux_enabled" = 1 ]; then
+    python3 -I /userdata/system/umu/toolbox/artitux/session.py --check-host >>"$LOG" 2>&1 || exit $?
+fi
 args=("$@")
 launch_args=()
 if [ "$exe_index" -ge 0 ]; then
@@ -1657,7 +1666,7 @@ if [ ! -s "$RUNNER_DIR/proton" ]; then
     exit 127
 fi
 
-if ! prepare_direct_save_copy; then
+if [ "$artitux_enabled" != 1 ] && ! prepare_direct_save_copy; then
     log "ERROR: direct save compatibility failed; launch refused"
     exit 95
 fi
@@ -1684,8 +1693,22 @@ if [ -n "${ACTIVE_STATE_FILE:-}" ]; then
         log "WARNING: cannot register UMU hotkey"
 fi
 # v3.8: real materialized pfx + external merged Batocera gameview.
-python3 "$ROOT_BRIDGE" "$UMU_RUN" "$UMU_EXE" "${launch_args[@]}" >> "$LOG" 2>&1
-rc=$?
+if [ "$artitux_enabled" = 1 ]; then
+    log "launch_kind=artitux"
+    log "compat_library=$artitux_library"
+    if [ "$COMPRESSED_OVERLAY" -ne 1 ] && [ "$WINE_SPLIT_PREFIX" -ne 1 ]; then
+        log "ERROR: Artitux expects a .wine or .wsquashfs with its game under drive_c"
+        rc=2
+    else
+        python3 -I /userdata/system/umu/toolbox/artitux/session.py "$$" "$IDENTITY_ANCHOR" \
+            "$MATERIALIZED_PREFIX" "$GAMEVIEW" "$RUNNER_DIR" "$UMU_RUN" "$EXE_IN_GAME" \
+            "$artitux_library" "${launch_args[@]}" >>"$LOG" 2>&1
+        rc=$?
+    fi
+else
+    python3 "$ROOT_BRIDGE" "$UMU_RUN" "$UMU_EXE" "${launch_args[@]}" >> "$LOG" 2>&1
+    rc=$?
+fi
 # Leave the bind-mounted alias before EXIT cleanup so normal umount is not kept
 # busy merely by this wrapper shell's current working directory.
 if [ "$COMPRESSED_OVERLAY" -eq 1 ] || [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ]; then

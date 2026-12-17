@@ -105,6 +105,11 @@ def stop_hotkey(state_file, pid, token):
     if (len(lines) < 7 or lines[4:7] != [str(runner), str(pid), token]
             or not token or process_token(pid) != token):
         return 0
+    marker = Path('/userdata/system/umu/artitux-session') / f'stop-{pid}'
+    if marker.is_file():
+        with marker.open('r+') as stream:
+            stream.write('stop')
+        return 0
     prefix = Path(lines[3])
     if not prefix.is_absolute() or not prefix.is_dir():
         raise ValueError('active wineserver prefix unavailable')

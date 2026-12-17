@@ -6,8 +6,25 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
 
-Current stable version: **v0.13.20**
-Runner integration version: **v3.10.20**
+Current stable version: **v0.13.21**
+Runner integration version: **v3.10.21**
+
+## Artitux and LinUwUx
+
+For a `.wine` or `.wsquashfs` game, place its compatible library next to the executable and add the matching variable to the existing `ENV=` line in `autorun.cmd`.
+
+| Library supplied with the game | Per-game setting |
+| --- | --- |
+| `Artitux.so` | `UMU_ARTITUX=1` |
+| `LinUwUx.so` | `UMU_LINUWUX=1` |
+
+The game uses the UMU runner selected in EmulationStation. `SAVEDIR` is optional. For an Artitux game that needs VBS 2.0, add `ARTITUX_VBS20=1` on the same line.
+
+**Hardware and risks.** The bundled modules target AMD CPUs with SVM enabled on the official x86-64-v3 images. Batocera 44 (7.2.8) has been tested on hardware. The 43.1 (6.18.16) modules have matching hashes and kernel version metadata, and still need a hardware test. An incompatible build or CPU triggers a message at launch.
+
+Only an opted-in session loads the external kernel modules. The supervisor temporarily releases AMD KVM and runs the game as `nobody`. Close running virtual machines first. Kernel modules execute with kernel privileges. A fault can freeze Batocera or interrupt pending writes. If module removal or KVM restoration fails, restart Batocera. Use game libraries from a trusted source.
+
+[Supported builds and per-game test results](toolbox/artitux/README.md)
 
 ## Per-game Linux CPU affinity
 

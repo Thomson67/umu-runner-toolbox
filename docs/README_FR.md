@@ -202,6 +202,21 @@ Un correctif peut améliorer la compatibilité, sans garantir qu'un jeu ou ses
 services en ligne fonctionnent. N'associez pas toute votre bibliothèque au
 hasard : un jeu qui fonctionne ne demande généralement aucune intervention.
 
+Pour sélectionner LinUwUx, ajoutez UMU_LINUWUX=1 à la ligne ENV= du jeu.
+Le chargeur cherche LinUwUx.so à côté de l’exécutable. Pour Artitux, utilisez
+UMU_ARTITUX=1. SAVEDIR est facultatif. Pour un jeu Artitux VBS 2.0,
+ajoutez ARTITUX_VBS20=1 sur la même ligne.
+
+Ces modes chargent temporairement deux modules noyau externes et libèrent
+KVM pour la session. Fermez les machines virtuelles et utilisez une bibliothèque
+de jeu de confiance. Une défaillance du module peut bloquer Batocera ou
+interrompre les écritures. Si KVM ne revient pas, redémarrez Batocera.
+Les lots ciblent les images officielles x86-64-v3 et les processeurs AMD
+avec SVM activé. La v44 (7.2.8) est validée sur machine. Pour la v43.1
+(6.18.16), les empreintes et le vermagic ont été vérifiés. L’essai matériel reste à faire.
+
+
+
 <a id="controllers"></a>
 
 ## Manettes, affichage et caches graphiques

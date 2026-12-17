@@ -1,0 +1,13 @@
+{
+  "version": "44 2026/11/16 19:17",
+  "arch": "x86-64-v3",
+  "kernel": "7.2.8",
+  "machine": "x86_64",
+  "vendor": "AuthenticAMD",
+  "flag": "svm",
+  "vermagic": "7.2.8 SMP preempt mod_unload modversions",
+  "sha256": {
+    "artitux_kmod": "26ad808f11df5077d03eaafd7d7a49e8f04ec4f536cb4728820c99b6d67a453f",
+    "cpuid_fault_emulation": "dcc650ae7b6735a78af915bbf9aa775a5c384f30d5bedbb1147ff6a905f226a9"
+  }
+}
