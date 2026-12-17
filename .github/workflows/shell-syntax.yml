@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - test
+      - test-xorg-43.1
       - feature/noninteractive-runner-install
       - fix/uwt-update-backup
       - fix/stale-runner-prefix-links
