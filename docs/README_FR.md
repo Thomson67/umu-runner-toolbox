@@ -389,6 +389,19 @@ LE BON ORDRE EN CAS DE DOUTE
    l'intégration UMU, puis consultez le résultat.
 4. Testez le jeu avant de supprimer des données.
 
+ANALYSER LES LIENS WINDOWS DU PRÉFIXE
+
+Dans Maintenance et diagnostic, choisissez « Analyser les liens Windows du
+préfixe ». Indiquez un dossier .wine ou un préfixe déjà monté contenant
+drive_c/windows. La Toolbox compte les liens absolus et relatifs par runner
+et indique combien de cibles sont introuvables. Cette analyse est en lecture
+seule. Elle ne monte pas les fichiers .wsquashfs.
+
+Au lancement, la Toolbox vérifie les modules du runner choisi avant de
+réparer les liens reconnus. Elle respecte l’architecture 32 ou 64 bits.
+Si la vérification échoue, consultez le dernier journal du jeu dans
+/userdata/system/logs/umu-runner avant de modifier le préfixe.
+
 INTÉGRITÉ ET PROTECTION
 
 Les runners gérés possèdent une liste de contrôle de leurs fichiers importants.

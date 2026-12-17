@@ -1,19 +1,29 @@
 ## Français
 
-**UMU Runner Toolbox v0.13.21 · intégration 3.10.21**
+**UMU Runner Toolbox v0.13.22 · intégration 3.10.22**
 
-- Artitux et LinUwUx s’activent jeu par jeu depuis la ligne `ENV=` de `autorun.cmd` avec `UMU_ARTITUX=1` ou `UMU_LINUWUX=1`. Le jeu utilise sa bibliothèque et le runner UMU sélectionné dans EmulationStation. Les formats `.wine` et `.wsquashfs` acceptent un `SAVEDIR` facultatif. Le mode VBS 2.0 se sélectionne avec `ARTITUX_VBS20=1` pour les jeux Artitux qui le demandent.
-- Les modules fournis ciblent les images officielles x86-64-v3 sur CPU AMD avec SVM activé. Le lancement a été testé sur Batocera 44 (noyau 7.2.8). Pour la 43.1 (6.18.16), les empreintes et le vermagic ont été vérifiés. La validation sur machine reste à faire. La Toolbox affiche le motif si la configuration est incompatible.
-- Ces modes chargent deux modules avec les privilèges du noyau et libèrent temporairement KVM. Fermez vos machines virtuelles. Une défaillance peut bloquer Batocera ou interrompre les écritures. Redémarrez si le déchargement des modules ou la restauration de KVM échoue. Le jeu tourne sous le compte `nobody`. Choisissez une bibliothèque de jeu de confiance.
+- **Changement de runner.** La Toolbox vérifie le préfixe utilisé au lancement et laisse les autres préfixes du même jeu intacts. Pour les liens vers des modules Wine reconnus, elle privilégie les fichiers du runner sélectionné et vérifie leur architecture, y compris dans les anciens dossiers `lib64`.
+- **Correction du retour immédiat à EmulationStation.** Certains runners ont remplacé `winegstreamer.dll` par `winedmo.dll`. La Toolbox vérifie le préfixe par défaut du runner et l’architecture du module avant de retirer les anciens liens système. Le lancement de **Sonic Racing: CrossWorlds** en `.wsquashfs` avec GE-Proton11-16-UMU a été confirmé sur Batocera 43.1 Xorg.
+- **Maintenance et diagnostic → Analyser les liens Windows du préfixe.** Le rapport en lecture seule compte les liens absolus et relatifs par runner et signale les cibles manquantes. Sélectionnez un dossier `.wine` ou un préfixe déjà monté.
+- **Installation et maintenance.** La mise à jour évite d’écraser des fichiers partagés entre runners. La désinstallation détecte mieux les runners en cours d’utilisation.
 
-[Configurations testées, dont SONIC X SHADOW GENERATIONS avec LinUwUx](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.13.21/toolbox/artitux/README.md#jeux-test%C3%A9s-avec-linuwux)
+**Artitux et LinUwUx sur 43.1 Xorg.** Le profil prend en charge l’image du 29/05/2026 à 04:36, noyau 6.18.16, sur CPU AMD compatible x86-64-v3 avec SVM activé. La Toolbox vérifie aussi l’empreinte du noyau et le niveau CPU. L’image officielle 43.1 x86-64-v3 du 28/05 reste à tester sur machine.
+
+**Précautions.** Seuls les jeux qui activent ces modes chargent les deux modules externes avec les privilèges du noyau. Fermez les machines virtuelles avant de jouer. Une défaillance peut bloquer Batocera ou interrompre les écritures. Redémarrez si le déchargement des modules ou la restauration de KVM échoue. Utilisez des bibliothèques de confiance.
+
+[Guide et mise à jour](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.13.22/docs/README_FR.md) · [Configurations testées](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.13.22/toolbox/artitux/README.md)
 
 ## English
 
-**UMU Runner Toolbox v0.13.21 · integration 3.10.21**
+**UMU Runner Toolbox v0.13.22 · integration 3.10.22**
 
-- Enable Artitux or LinUwUx per game with `UMU_ARTITUX=1` or `UMU_LINUWUX=1` on the `ENV=` line in `autorun.cmd`. The game uses its own library and the UMU runner selected in EmulationStation. Both `.wine` and `.wsquashfs` support an optional `SAVEDIR`. Use `ARTITUX_VBS20=1` for Artitux games requiring VBS 2.0.
-- The module bundles target official x86-64-v3 images on AMD CPUs with SVM enabled. Game launches were verified on Batocera 44 (kernel 7.2.8). The 43.1 (6.18.16) bundle has verified hashes and vermagic. Hardware validation is pending. The Toolbox explains incompatible configurations at launch.
-- These modes load two kernel-privileged modules and temporarily release KVM. Close running virtual machines first. A fault can freeze Batocera or interrupt writes. Restart if module removal or KVM restoration fails. The game runs as `nobody`. Use a game library you trust.
+- **Switching runners.** The Toolbox checks the prefix actually used at launch and leaves other runners’ bottles for the same game alone. It prefers matching Wine modules from the selected runner, checks their architecture and supports legacy `lib64` layouts.
+- **Immediate return to EmulationStation.** Some runners have replaced `winegstreamer.dll` with `winedmo.dll`. The Toolbox checks the runner’s default prefix and the module architecture before removing obsolete system links. **Sonic Racing: CrossWorlds** launched successfully from `.wsquashfs` with GE-Proton11-16-UMU on Batocera 43.1 Xorg.
+- **Maintenance and diagnostics → Check Windows links in a prefix.** The read-only report counts absolute and relative links by runner and flags missing targets. Select a `.wine` directory or an already mounted prefix.
+- **Installation and maintenance.** Updates avoid overwriting shared files across runners. Uninstallation now detects active runners more reliably.
 
-[Tested configurations](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.13.21/toolbox/artitux/README.md#jeux-test%C3%A9s-avec-linuwux)
+**Artitux and LinUwUx on 43.1 Xorg.** The profile supports the 2026/05/29 04:36 build with kernel 6.18.16 on AMD CPUs with x86-64-v3 support and SVM enabled. The Toolbox checks the kernel image hash and CPU level. The official 43.1 x86-64-v3 image dated May 28 still needs a hardware test.
+
+**Precautions.** Only games that opt in load the two external modules with kernel privileges. Close virtual machines before playing. A fault can freeze Batocera or interrupt writes. Restart if module removal or KVM restoration fails. Use trusted libraries.
+
+[User guide and updates](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.13.22/docs/GUIDE_EN.md) · [Tested configurations](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.13.22/toolbox/artitux/README.md)

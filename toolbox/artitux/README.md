@@ -12,9 +12,9 @@ Chaque lot disponible est décrit par modules/<lot>/compat.json avec les emprein
 | --- | --- | --- |
 | 44 x86-64-v3 du 16/11/2026 à 19:17 | 7.2.8 | Lancement de jeux confirmé sur machine |
 | 43.1 x86-64-v3 du 28/05/2026 à 21:53 | 6.18.16 | Empreintes et vermagic vérifiés. Chargement, lancement de jeu et restauration de KVM à tester sur machine. |
-| 43.1 Xorg x86_64 du 29/05/2026 à 04:36 | 6.18.16 | Lancement confirmé sur machine avec le profil temporaire. Sortie normale, modules déchargés et KVM restauré. |
+| 43.1 Xorg x86_64 du 29/05/2026 à 04:36 | 6.18.16 | Sonic Racing: CrossWorlds lancé sur machine. Le déchargement des modules et la restauration de KVM ont également été vérifiés lors de l’essai du profil. |
 
-Cette image Xorg utilise les mêmes modules que la 43.1 x86-64-v3. Les CRC des 66 symboles utilisés par `artitux_kmod` et des 29 symboles utilisés par `cpuid_fault_emulation` correspondent à ceux de son noyau. La Toolbox vérifie aussi le SHA-256 de `/boot/boot/linux` et demande à la glibc de confirmer le niveau CPU x86-64-v3. Le profil est intégré à cette branche et ne demande aucun script supplémentaire.
+Cette image Xorg utilise les mêmes modules que la 43.1 x86-64-v3. Les CRC des 66 symboles utilisés par `artitux_kmod` et des 29 symboles utilisés par `cpuid_fault_emulation` correspondent à ceux de son noyau. La Toolbox vérifie aussi le SHA-256 de `/boot/boot/linux` et demande à la glibc de confirmer le niveau CPU x86-64-v3. La Toolbox reconnaît cette image dès la v0.13.22, sans script supplémentaire.
 
 [Identifiant de l’image officielle 43.1 x86-64-v3](https://mirrors.o2switch.fr/batocera/x86-64-v3/stable/43.1/)
 
@@ -48,6 +48,7 @@ Les configurations existantes avec `UMU_ARTITUX=1` et
 | Jeu | Batocera | Runner UMU | Version de LinUwUx | Réglage dans `autorun.cmd` | Résultat |
 | --- | --- | --- | --- | --- | --- |
 | Beyond Good & Evil – 20th Anniversary Edition | 44 | `GE-Proton11-16-UMU` | [v26.09.28.4](https://github.com/brcly/linuwux-runtime/releases/tag/v26.09.28.4) | `UMU_LINUWUX=1` sur la ligne `ENV=` | Lancement confirmé sur machine |
+| Sonic Racing: CrossWorlds | 43.1 Xorg du 29/05/2026 à 04:36 | `GE-Proton11-16-UMU` | Version non relevée | LinUwUx | Lancement confirmé en `.wsquashfs` après correction des liens multimédias. |
 | Sonic Racing: CrossWorlds | 44 | `Proton-CachyOS-11.0-20261015-UMU` | `v26.09.16` | `UMU_LINUWUX=1` | Lancement confirmé en `.wine`. |
 | Lost in Random | 44 | `GE-Proton11-16-UMU`, `Proton-CachyOS-11.0-20261015-UMU` | `v26.09.28.4` | `UMU_LINUWUX=1` | Le jeu atteint le menu, mais certains lancements se figent avant son affichage. |
 | Sonic Superstars | 44 | `Proton-CachyOS-11.0-20261015-UMU` | Bibliothèque de l’essai *Sonic Racing: CrossWorlds* | Sélection de `LinUwUx.so` | Échec avant le menu avec cette configuration. Le journal Wine signale un appel à `NtSetSystemEnvironmentValueEx` non implémenté. |

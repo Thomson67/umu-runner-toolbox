@@ -136,7 +136,7 @@ class RunnerBoundaries(unittest.TestCase):
         helper.write_bytes(b'old helper')
         manifest = runner / 'umu-batocera/integrity.sha256'
         manifest.write_text(hashlib.sha256(b'old helper').hexdigest() + '  umu-batocera/prefix-isolation.py\n')
-        branch = 'test-xorg-43.1'
+        branch = 'test-integration'
         base = 'umu-runner-toolbox-' + branch + '/'
         package = self.root / 'branch.zip'
         with zipfile.ZipFile(package,'w') as archive:

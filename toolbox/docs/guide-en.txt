@@ -273,6 +273,18 @@ WHEN SOMETHING LOOKS WRONG
    the result.
 4. Test before deleting data.
 
+CHECK WINDOWS LINKS IN A PREFIX
+
+In Maintenance and diagnostics, select Check Windows links in a prefix.
+Enter a .wine directory or an already mounted prefix containing drive_c/windows.
+The report counts absolute and relative links by runner and identifies how
+many targets are missing. This read-only check leaves .wsquashfs files unmounted.
+
+At launch, the Toolbox checks the selected runner before repairing recognized
+module links. It matches 32-bit and 64-bit modules separately. If the check
+fails, read the latest log for the game under /userdata/system/logs/umu-runner
+before making changes to the prefix.
+
 INTEGRITY AND PROTECTION
 
 Managed runners have a manifest of important files. Diagnostics can detect

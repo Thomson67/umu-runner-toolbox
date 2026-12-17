@@ -6,20 +6,14 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
 
-Current stable version: **v0.13.21**
-Runner integration version: **v3.10.22**
+**[Stable release v0.13.22](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.13.22)** · Runner integration **3.10.22** · [Installation](#installation)
 
-## Batocera 43.1 Xorg test build
+## Changes in v0.13.22
 
-To install **v0.13.22-xorg.2**, close any running UMU games and run this command over SSH on Batocera.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-xorg-43.1/install.sh | UMU_INSTALL_CHANNEL=test-xorg-43.1 bash
-```
-
-This build checks the prefix actually used at launch and keeps other runners’ bottles separate. Wine module links from a previous runner use the selected runner’s matching architecture, even when the previous runner is still installed. A runner that ships `winedmo.dll` in its default prefix and has retired `winegstreamer.dll` no longer needs the previous runner’s media links. Unresolved modules still stop the launch before changes are applied.
-
-In **Maintenance**, choose **Check Windows links in a prefix** to count absolute and relative references by runner and see how many targets are missing. This check reads `drive_c/windows` in a `.wine` directory or an already mounted prefix. It never mounts or changes an archive.
+- **Switching runners.** The Toolbox checks the prefix used at launch and leaves other runners’ bottles alone. For recognized Wine module links, it looks for the matching module and CPU architecture in the selected runner, even if the previous runner is still installed.
+- **Media playback components.** When the selected runner has retired `winegstreamer.dll`, the Toolbox checks its default prefix and the architecture of `winedmo.dll` before removing obsolete system links. Other unresolved modules still stop the launch before repairs begin.
+- **Prefix diagnostics.** In **Maintenance and diagnostics**, choose **Check Windows links in a prefix** to count absolute and relative references by runner and see how many targets are missing. This read-only check works on a `.wine` directory or an already mounted prefix.
+- **Batocera 43.1 Xorg.** Sonic Racing: CrossWorlds launched from a `.wsquashfs` archive with GE-Proton11-16-UMU on the verified Xorg build. See [supported builds and test results](toolbox/artitux/README.md).
 
 ## Artitux and LinUwUx
 
@@ -128,7 +122,7 @@ Integration **3.10.9** automatically removes materialized prefixes after prefix 
 
 Sessions share a runtime lock with manual cleanup. A journal tracks the process identity (including boot and start time), preparation and synchronization. Interrupted preparation copies can be reclaimed automatically at the next launch. Unsynchronized game sessions remain available for recovery. At the next launch, a complete owned copy with the same verified source generation, runner identity, direct-mode setting and game directory is reused without another copy, including after Hotkey + Start. If the identity cannot be verified, reuse and overwrite are refused. Old copies without a journal are retained once under `.legacy-*` on first reuse; they require review rather than automatic deletion. The Toolbox offers **Maintenance > Retained UMU copies**, with game, occupied space, last recorded state, runner and launch log when available. It explains how to resume a verified copy through the same game in EmulationStation, or allows discarding one copy after confirmation. Copies with missing or invalid regular journals can be explicitly discarded after confirmation and fresh activity/mount checks; redirected journals remain refused. Bulk runtime cleanup refuses to proceed while recovery copies remain. A changed copy invalidates an earlier discard selection. New synchronization failures retain their cause in the journal and request an ES notification; abrupt interruptions are reported when the Toolbox next opens. Automatic cleanup only removes owned, disposable copies and refuses active mounts, including mounts in surviving containers. Compatdata, shader caches, runners and persistent saves are not automatically purged.
 
-## Working-copy recovery update (test branch)
+## Working-copy recovery
 
 Integration **3.10.16**, Toolbox **0.13.14**, verifies the real loop-backed archive generation (backing path, inode, size and nanosecond timestamps), prefix registries/autorun, selected runner and direct mode before reusing an interrupted session. Replacing an archive at the same path, rolling back a game, or lacking trustworthy generation information starts a fresh prefix and retains the previous copy separately for inspection. No full archive hashing is required. Unverifiable archive layouts disable automatic recovery reuse.
 
@@ -136,7 +130,7 @@ Hotkey + Start may kill the wrapper and all its children without running EXIT cl
 
 Maintenance can explicitly discard a local prefix without a journal. Selection fingerprints cover nested file metadata and journal contents; a changed selection, active session, mounted subtree or redirected journal refuses deletion. The menu displays the actual discard error. Discarding a prefix does not delete direct-mode save leftovers in the game directory.
 
-Local regression tests kill an entire shell process group with SIGKILL and exercise normal exits, interrupted direct saves, late interruption between prefix and save return, changed sources and synchronization failures. Compressed overlays and mount namespaces are modeled in these tests; Forza Horizon 2 still needs confirmation on Batocera with the updated integration. Close games before installing; the installer updates healthy managed runners to integration 3.10.16.
+Local regression tests kill an entire shell process group with SIGKILL and exercise normal exits, interrupted direct saves, late interruption between prefix and save return, changed sources and synchronization failures. These tests model compressed overlays and mount namespaces.
 
 ## Automatic Steam ProtonFix fallback
 
@@ -166,7 +160,7 @@ During an UMU game launch, all managed `*-UMU` runners are protected as read-onl
 
 ## Installation
 
-Run the following command as `root` on Batocera:
+Close all UMU games, then run this command as `root` on Batocera. The installer backs up the previous Toolbox, keeps its configuration and updates eligible managed runners.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/main/install.sh | bash
