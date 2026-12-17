@@ -72,6 +72,58 @@ class SessionTest(unittest.TestCase):
                 with self.subTest(version=version, key=key), self.assertRaises(RuntimeError):
                     session.select_bundle({**host, key: [] if key=='flags' else 'unknown'}, manifests)
 
+    def test_xorg_image_checks(self):
+        import hashlib
+        import json
+        directory = session.HERE / 'modules/v43.1-6.18.16-x86-64-v3'
+        bundle = json.loads((directory / 'compat.json').read_text())
+        host = dict(version='43.1 2026/05/29 04:36', kernel='6.18.16', arch='x86_64',
+                    machine='x86_64', vendor='AuthenticAMD', flags=['svm'])
+        image, = bundle['additional_images']
+        self.assertEqual(image['kernel_sha256'],
+                         'cada43ce69957ab551a171915ac023a560e521066b8711f82938f389b736ec4f')
+        with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+            root = Path(work)
+            kernel = root / 'linux'
+            loader = root / 'ld-linux-x86-64.so.2'
+            loader.touch()
+            kernel.write_bytes(b'known test image')
+            image['kernel_sha256'] = hashlib.sha256(kernel.read_bytes()).hexdigest()
+            modules = root / 'modules' / directory.name
+            modules.mkdir(parents=True)
+            (modules / 'compat.json').write_text(json.dumps(bundle))
+            for name in session.MODULE_NAMES:
+                (modules / (name+'.ko')).symlink_to(directory / (name+'.ko'))
+            for key, value in [('HERE', root), ('BOOT_KERNEL', kernel), ('GLIBC_LOADERS', (loader,))]:
+                stack.enter_context(patch.object(session, key, value))
+            stack.enter_context(patch.object(session, 'identify_host', return_value=host))
+            probe = stack.enter_context(patch.object(session.sp, 'check_output'))
+            probe.side_effect = ['  x86-64-v3 (supported, searched)\n', bundle['vermagic'], bundle['vermagic']]
+            self.assertEqual(session.modules_for_host(), modules)
+            self.assertEqual(probe.call_args_list[0].args[0], [loader, '--help'])
+            self.assertEqual(probe.call_args_list[0].kwargs['env'], {'LC_ALL': 'C'})
+            self.assertEqual([call.args[0][:3] for call in probe.call_args_list[1:]],
+                             [['modinfo', '-F', 'vermagic']] * 2)
+            probe.reset_mock(side_effect=True)
+            probe.return_value = '  x86-64-v3\n  x86-64-v2 (supported, searched)\n'
+            with self.assertRaisesRegex(RuntimeError, 'niveau CPU'):
+                session.modules_for_host()
+            loader.unlink()
+            probe.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, 'niveau CPU'):
+                session.modules_for_host()
+            kernel.write_bytes(b'other image')
+            with self.assertRaisesRegex(RuntimeError, 'empreinte'):
+                session.modules_for_host()
+            probe.assert_not_called()
+            kernel.unlink()
+            with self.assertRaises(FileNotFoundError):
+                session.modules_for_host()
+            for key in host:
+                other = {**host, key: [] if key == 'flags' else 'unknown'}
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'Aucun lot'):
+                    session.select_bundle(other, [(modules, bundle)])
+
     def test_incompatible_popup_before_kernel_setup(self):
         import sys
         with patch.object(sys,'argv',['session.py','--check-host']), patch.object(session,'modules_for_host',side_effect=RuntimeError('CPU incompatible')), patch.object(session.shutil,'which',return_value='/usr/bin/yad'), patch.object(session.sp,'run') as command, patch.object(session,'kernel') as kernel:

@@ -23,6 +23,8 @@ import re
 
 ROOT = Path("/userdata/system/umu/artitux-session")
 MODULES = Path("/sys/module")
+BOOT_KERNEL = Path("/boot/boot/linux")
+GLIBC_LOADERS = (Path("/lib64/ld-linux-x86-64.so.2"), Path("/lib/ld-linux-x86-64.so.2"))
 HERE = Path(__file__).resolve().parent
 MODULE_NAMES = ('cpuid_fault_emulation', 'artitux_kmod')
 
@@ -142,12 +144,33 @@ def identify_host():
                 vendor=fields.get('vendor_id','inconnu'), flags=fields.get('flags','').split())
 
 
+def check_additional_image(image, required_arch):
+    # A generic x86_64 image can boot on a CPU below the module build target.
+    with BOOT_KERNEL.open("rb") as kernel:
+        digest = hashlib.file_digest(kernel, "sha256").hexdigest()
+    if digest != image["kernel_sha256"]:
+        raise RuntimeError("L’empreinte du noyau Batocera diffère de celle validée pour ce lot.")
+    for loader in GLIBC_LOADERS:
+        if loader.is_file():
+            caps = sp.check_output([loader, "--help"], text=True, env={"LC_ALL": "C"}, timeout=5)
+            if any(line.strip() == f"{required_arch} (supported, searched)" for line in caps.splitlines()):
+                return
+    raise RuntimeError(f"La glibc ne confirme pas le niveau CPU {required_arch} requis pour ce lot.")
+
+
 def select_bundle(host, manifests):
     description = (f"Batocera {host['version']} · {host['arch']} · Linux {host['kernel']}"
                    f" · {host['machine']} · {host['vendor']}")
     for path, spec in manifests:
-        if all(spec[key] == host[key] for key in ('version','arch','kernel','machine')):
-            if spec['vendor'] == host['vendor'] and spec['flag'] in host['flags']:
+        if any(spec[key] != host[key] for key in ('kernel', 'machine', 'vendor')):
+            continue
+        if spec['flag'] not in host['flags']:
+            continue
+        if spec['version'] == host['version'] and spec['arch'] == host['arch']:
+            return path, spec
+        for image in spec.get('additional_images', []):
+            if image['version'] == host['version'] and image['arch'] == host['arch']:
+                check_additional_image(image, spec['arch'])
                 return path, spec
     raise RuntimeError(f"Aucun lot Artitux compatible avec cette machine.\n{description}\n"
                        "Vérifie la version de Batocera, la cible CPU et la disponibilité de SVM.")

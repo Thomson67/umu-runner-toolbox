@@ -211,9 +211,11 @@ Ces modes chargent temporairement deux modules noyau externes et libèrent
 KVM pour la session. Fermez les machines virtuelles et utilisez une bibliothèque
 de jeu de confiance. Une défaillance du module peut bloquer Batocera ou
 interrompre les écritures. Si KVM ne revient pas, redémarrez Batocera.
-Les lots ciblent les images officielles x86-64-v3 et les processeurs AMD
-avec SVM activé. La v44 (7.2.8) est validée sur machine. Pour la v43.1
-(6.18.16), les empreintes et le vermagic ont été vérifiés. L’essai matériel reste à faire.
+Les modules nécessitent un processeur AMD compatible x86-64-v3 avec SVM activé.
+Les essais sur machine ont réussi avec la v44 (7.2.8) et la v43.1 Xorg
+du 29/05/2026 à 04:36 (6.18.16). Pour cette image Xorg, la Toolbox vérifie
+aussi l’empreinte du noyau et le niveau CPU via la glibc. L’image officielle
+43.1 x86-64-v3 reste à tester sur machine.
 
 
 

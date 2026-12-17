@@ -23,22 +23,25 @@ done
 
 CHANNEL="${UMU_INSTALL_CHANNEL:-stable}"
 
-if [ "$CHANNEL" = "test" ]; then
-    echo "== UMU Runner Toolbox - installation branche test =="
+if [[ "$CHANNEL" =~ ^test(-[a-zA-Z0-9][a-zA-Z0-9._-]*)?$ ]]; then
+    echo "== UMU Runner Toolbox - installation branche $CHANNEL =="
     TMPDIR="$(mktemp -d /tmp/umu-runner-toolbox-test.XXXXXX)" || fail "creation du dossier temporaire impossible."
     ARCHIVE="$TMPDIR/test.zip"
 
-    echo "Telechargement de la branche test..."
-    curl -fL --retry 3 --connect-timeout 15         -o "$ARCHIVE"         "https://github.com/${REPO}/archive/refs/heads/test.zip" ||         fail "telechargement de la branche test impossible."
+    echo "Telechargement de la branche $CHANNEL..."
+    curl -fL --retry 3 --connect-timeout 15 -o "$ARCHIVE" \
+        "${BASE_URL}/archive/refs/heads/${CHANNEL}.zip" || fail "telechargement de la branche $CHANNEL impossible."
 
-    unzip -q "$ARCHIVE" -d "$TMPDIR" || fail "extraction de la branche test impossible."
-    TEST_INSTALLER="$(find "$TMPDIR" -mindepth 2 -maxdepth 3 -type f -path '*/packaging/install.sh' | head -n 1)"
-    [ -n "$TEST_INSTALLER" ] || fail "packaging/install.sh introuvable dans la branche test."
+    unzip -q "$ARCHIVE" -d "$TMPDIR" || fail "extraction de la branche $CHANNEL impossible."
+    TEST_INSTALLER="$TMPDIR/umu-runner-toolbox-${CHANNEL}/packaging/install.sh"
+    [ -s "$TEST_INSTALLER" ] || fail "packaging/install.sh introuvable dans la branche $CHANNEL."
     chmod +x "$TEST_INSTALLER"
     "$TEST_INSTALLER"
-    echo "Installation de la branche test terminee."
+    echo "Installation de la branche $CHANNEL terminee."
     exit 0
 fi
+
+[[ "$CHANNEL" != test* ]] || fail "nom de branche de test invalide."
 
 echo "== UMU Runner Toolbox - installation depuis GitHub =="
 echo "Recherche de la derniere version stable..."

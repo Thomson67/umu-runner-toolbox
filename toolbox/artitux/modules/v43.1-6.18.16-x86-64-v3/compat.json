@@ -1,6 +1,13 @@
 {
   "version": "43.1 2026/05/28 21:53",
   "arch": "x86-64-v3",
+  "additional_images": [
+    {
+      "version": "43.1 2026/05/29 04:36",
+      "arch": "x86_64",
+      "kernel_sha256": "cada43ce69957ab551a171915ac023a560e521066b8711f82938f389b736ec4f"
+    }
+  ],
   "kernel": "6.18.16",
   "machine": "x86_64",
   "vendor": "AuthenticAMD",

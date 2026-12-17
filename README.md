@@ -9,6 +9,14 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 Current stable version: **v0.13.21**
 Runner integration version: **v3.10.21**
 
+## Batocera 43.1 Xorg test build
+
+To install **v0.13.22-xorg.1**, close any running UMU games and run this command over SSH on Batocera.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-xorg-43.1/install.sh | UMU_INSTALL_CHANNEL=test-xorg-43.1 bash
+```
+
 ## Artitux and LinUwUx
 
 For a `.wine` or `.wsquashfs` game, place its compatible library next to the executable and add the matching variable to the existing `ENV=` line in `autorun.cmd`.
@@ -20,7 +28,7 @@ For a `.wine` or `.wsquashfs` game, place its compatible library next to the exe
 
 The game uses the UMU runner selected in EmulationStation. `SAVEDIR` is optional. For an Artitux game that needs VBS 2.0, add `ARTITUX_VBS20=1` on the same line.
 
-**Hardware and risks.** The bundled modules target AMD CPUs with SVM enabled on the official x86-64-v3 images. Batocera 44 (7.2.8) has been tested on hardware. The 43.1 (6.18.16) modules have matching hashes and kernel version metadata, and still need a hardware test. An incompatible build or CPU triggers a message at launch.
+**Hardware and risks.** The modules require an AMD CPU with SVM enabled and x86-64-v3 support. Batocera 44 (7.2.8) and the 43.1 Xorg build dated 2026/05/29 04:36 (6.18.16) have been tested on hardware. For this Xorg build, the Toolbox verifies the kernel image hash and checks CPU support through glibc before loading the 43.1 modules. The official 43.1 x86-64-v3 image still needs a hardware test. An incompatible build or CPU triggers a message at launch.
 
 Only an opted-in session loads the external kernel modules. The supervisor temporarily releases AMD KVM and runs the game as `nobody`. Close running virtual machines first. Kernel modules execute with kernel privileges. A fault can freeze Batocera or interrupt pending writes. If module removal or KVM restoration fails, restart Batocera. Use game libraries from a trusted source.
 

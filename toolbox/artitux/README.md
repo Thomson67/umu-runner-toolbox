@@ -6,18 +6,21 @@ Pendant la création dans Ultimate Wine Toolbox, le test démarre le .wine avant
 
 Placer Artitux.so à côté de l'exécutable ou utiliser UMU_ARTITUX_LIBRARY pour indiquer un chemin relatif dans le dossier du jeu. Avant de préparer la session, la Toolbox vérifie la construction de Batocera, l'architecture, le processeur, le noyau et les modules installés. En cas d'incompatibilité, le motif s'affiche à l'écran pendant 20 secondes au maximum et figure dans le journal UMU. Le jeu s'exécute sous le compte nobody. Si SAVEDIR est configuré, le dossier lié par Batocera reste la destination des sauvegardes.
 
-Chaque lot disponible est décrit par modules/<lot>/compat.json avec les empreintes des deux modules. Les deux lots ciblent l’image x86-64-v3 et les processeurs AMD avec SVM.
+Chaque lot disponible est décrit par modules/<lot>/compat.json avec les empreintes des deux modules. Les deux lots nécessitent un processeur AMD compatible x86-64-v3 avec SVM activé.
 
 | Image Batocera | Noyau | Validation |
 | --- | --- | --- |
-| 44 du 16/11/2026 à 19:17 | 7.2.8 | Lancement de jeux confirmé sur machine |
-| 43.1 du 28/05/2026 à 21:53 | 6.18.16 | Empreintes et vermagic vérifiés. Chargement, lancement de jeu et restauration de KVM à tester sur machine. |
+| 44 x86-64-v3 du 16/11/2026 à 19:17 | 7.2.8 | Lancement de jeux confirmé sur machine |
+| 43.1 x86-64-v3 du 28/05/2026 à 21:53 | 6.18.16 | Empreintes et vermagic vérifiés. Chargement, lancement de jeu et restauration de KVM à tester sur machine. |
+| 43.1 Xorg x86_64 du 29/05/2026 à 04:36 | 6.18.16 | Lancement confirmé sur machine avec le profil temporaire. Sortie normale, modules déchargés et KVM restauré. |
+
+Cette image Xorg utilise les mêmes modules que la 43.1 x86-64-v3. Les CRC des 66 symboles utilisés par `artitux_kmod` et des 29 symboles utilisés par `cpuid_fault_emulation` correspondent à ceux de son noyau. La Toolbox vérifie aussi le SHA-256 de `/boot/boot/linux` et demande à la glibc de confirmer le niveau CPU x86-64-v3. Le profil est intégré à cette branche et ne demande aucun script supplémentaire.
 
 [Identifiant de l’image officielle 43.1 x86-64-v3](https://mirrors.o2switch.fr/batocera/x86-64-v3/stable/43.1/)
 
 Fermez les machines virtuelles avant le lancement. Le superviseur charge les modules pour la session du jeu, puis les décharge et restaure KVM si la session l’avait libéré. Un module externe s’exécute dans le noyau. Une défaillance peut bloquer Batocera et interrompre les écritures en cours. Si la restauration échoue, redémarrez Batocera. Utilisez une bibliothèque de jeu de confiance.
 
-Chaque nouvelle construction de Batocera nécessite un lot de modules et son manifeste.
+Chaque nouvelle image de Batocera doit être validée avant son ajout à un manifeste. Si le noyau est incompatible avec les modules existants, il faut les recompiler.
 
 ### Sources des modules
 

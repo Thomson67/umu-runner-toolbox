@@ -170,9 +170,11 @@ For an Artitux VBS 2.0 game, add ARTITUX_VBS20=1 on the same line.
 These modes temporarily release KVM and load two external kernel modules.
 Close virtual machines first and use a game library you trust. A faulty
 module can freeze Batocera or interrupt writes. Restart Batocera if KVM
-restoration fails. The bundles target official x86-64-v3 images on AMD CPUs
-with SVM enabled. Batocera 44 (7.2.8) was tested on hardware. The 43.1
-(6.18.16) bundle has verified hashes and vermagic. Hardware testing is pending.
+restoration fails. The modules require an AMD CPU with x86-64-v3 support
+and SVM enabled. Hardware tests succeeded on Batocera 44 (7.2.8) and 43.1 Xorg
+dated 2026/05/29 04:36 (6.18.16). For this Xorg build the Toolbox also verifies
+the kernel image hash and checks CPU support through glibc. The official
+43.1 x86-64-v3 image still needs a hardware test.
 
 
 
