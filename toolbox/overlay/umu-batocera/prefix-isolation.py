@@ -21,6 +21,10 @@ def pe_machine(path):
         return int.from_bytes(pe[4:6], 'little') if pe[:4] == b'PE\0\0' and len(pe) == 6 else None
 
 
+def library_dirs(arch):
+    return ('lib', 'lib64') if arch == 'x86_64-windows' else ('lib',)
+
+
 def retired_winegstreamer(path, windows, selected_runner, arch, expected):
     """Check that the selected distribution deliberately retired this DLL."""
     directory = 'system32' if arch == 'x86_64-windows' else 'syswow64'
@@ -29,16 +33,19 @@ def retired_winegstreamer(path, windows, selected_runner, arch, expected):
     bases = (selected_runner / 'files', selected_runner, selected_runner / 'dist')
     # Never treat broken, redirected or incompatible replacements as absent.
     for base in bases:
-        for folder in (base / 'lib/wine' / arch,
-                       base / 'share/default_pfx/drive_c/windows' / directory):
-            if os.path.lexists(folder / path.name):
+        default = base / 'share/default_pfx/drive_c/windows' / directory
+        if os.path.lexists(default / path.name):
+            return False
+        for lib in library_dirs(arch):
+            if os.path.lexists(base / lib / 'wine' / arch / path.name):
                 return False
     for base in bases:
-        module = base / 'lib/wine' / arch / 'winedmo.dll'
-        default = base / 'share/default_pfx/drive_c/windows' / directory / module.name
-        if (module.is_file() and module.resolve() == module and
-                default.resolve() == module and pe_machine(module) == expected):
-            return True
+        default = base / 'share/default_pfx/drive_c/windows' / directory / 'winedmo.dll'
+        for lib in library_dirs(arch):
+            module = base / lib / 'wine' / arch / default.name
+            if (module.is_file() and module.resolve() == module and
+                    default.resolve() == module and pe_machine(module) == expected):
+                return True
     return False
 
 
@@ -57,8 +64,9 @@ def runner_file_source(path, runners, selected_runner=None, windows=None):
     # The architecture directory contains PE modules with many extensions:
     # themes (.msstyles), drivers (.drv/.sys), control panels (.cpl), etc.
     # For a different runner, the PE header below is authoritative.
-    recognized = (len(layout) == 4 and layout[:2] == ('lib', 'wine')
+    recognized = (len(layout) == 4 and layout[1] == 'wine'
                   and layout[2] in ('i386-windows', 'x86_64-windows')
+                  and layout[0] in library_dirs(layout[2])
                   and layout[3].casefold() == path.name.casefold())
     if recognized:
         # Never let another installed runner win the same-runner layout repair.
@@ -69,10 +77,11 @@ def runner_file_source(path, runners, selected_runner=None, windows=None):
         if selected_runner is not None:
             expected = 0x14c if layout[2] == 'i386-windows' else 0x8664
             for base in (selected_runner / 'files', selected_runner, selected_runner / 'dist'):
-                candidate = base / Path(*layout)
-                if (candidate.is_file() and candidate.resolve() == candidate
-                        and pe_machine(candidate) == expected):
-                    return candidate
+                for lib in library_dirs(layout[2]):
+                    candidate = base / lib / Path(*layout[1:])
+                    if (candidate.is_file() and candidate.resolve() == candidate
+                            and pe_machine(candidate) == expected):
+                        return candidate
             if (foreign and windows is not None and path.name == 'winegstreamer.dll'
                     and (not origin.exists() or origin.is_file())
                     and retired_winegstreamer(path, windows, selected_runner, layout[2], expected)):
@@ -112,6 +121,34 @@ def replacement_font(path, selected_runner):
                     return candidate
                 raise ValueError(f'invalid replacement font: {candidate}')
     return None
+
+
+def scan_runner_links(prefix, runners):
+    """Report links by runner, without entering symlinked directories or writing."""
+    prefix = Path(prefix).resolve(strict=True)
+    windows = prefix / 'drive_c/windows'
+    if not windows.is_dir() or not windows.resolve().is_relative_to(prefix):
+        raise ValueError('missing or redirected Windows directory')
+    runners = Path(runners).resolve(strict=True)
+    counts = {}
+    def onerror(error):
+        raise error
+    for root, dirs, files in os.walk(windows, followlinks=False, onerror=onerror):
+        for name in dirs + files:
+            path = Path(root) / name
+            if not path.is_symlink():
+                continue
+            origin = path.resolve()
+            if not origin.is_relative_to(runners) or origin == runners:
+                continue
+            name = origin.relative_to(runners).parts[0]
+            counters = counts.setdefault(name, [0, 0])
+            counters[0] += 1
+            try:
+                origin.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                counters[1] += 1
+    return counts
 
 
 def isolate(prefix, runners, selected_runner=None):
@@ -188,5 +225,10 @@ if __name__ == '__main__':
     parser.add_argument('prefix')
     parser.add_argument('--runners', default='/userdata/system/wine/custom')
     parser.add_argument('--selected-runner')
+    parser.add_argument('--scan', action='store_true', help='report Windows runner links without changes')
     args = parser.parse_args()
-    isolate(args.prefix, args.runners, args.selected_runner)
+    if args.scan:
+        for runner, (total, missing) in sorted(scan_runner_links(args.prefix, args.runners).items()):
+            print(total, missing, runner.replace('\n', '?').replace('\r', '?'))
+    else:
+        isolate(args.prefix, args.runners, args.selected_runner)

@@ -1939,27 +1939,20 @@ upgrade_integration() {
 }
 
 scan_prefix_refs() {
-    local p out total
-    p="$(input_box "Scanner un prefixe" "Chemin du prefixe .wine / wine-bottle / prefixe monte :" "/userdata/roms/windows/")" || return
+    local p out total missing runner report=""
+    p="$(input_box "$(i18n prefix_analysis)" "$(i18n prefix_scan_path)" "/userdata/roms/windows/")" || return
     [ -n "$p" ] || return
-    if [ ! -d "$p" ]; then msg "$(i18n prefix_missing)" "$(i18n prefix_not_dir "$p")"; return; fi
-    out="$(mktemp "$RUNNER_STAGING_ROOT/prefix-scan.XXXXXX")"
-    find "$p" -type l -print0 2>/dev/null | while IFS= read -r -d '' f; do
-        t="$(readlink "$f" 2>/dev/null || true)"
-        case "$t" in
-            /userdata/system/wine/custom/*)
-                printf '%s\n' "$t" | sed -n 's#^\(/userdata/system/wine/custom/[^/]*\)/.*#\1#p'
-                ;;
-        esac
-    done | sort | uniq -c > "$out"
-    total="$(awk '{s+=$1} END{print s+0}' "$out")"
-    if [ "$total" -eq 0 ]; then
-        rm -f "$out"; msg "$(i18n prefix_analysis)" "$(i18n prefix_no_symlink)"
+    if ! out="$(python3 -I "$OVERLAY/umu-batocera/prefix-isolation.py" --scan "$p" --runners "$CUSTOM_DIR" 2>>"$LOG")"; then
+        msg "$(i18n scan_failed)" "$(i18n prefix_scan_error "$LOG")"
         return
     fi
-    local report="Prefixe : $p\nLiens absolus vers des runners : $total\n\n"
-    while read -r n target; do report="$report$n lien(s) -> $(basename "$target")\n"; done < "$out"
-    rm -f "$out"
+    if [ -z "$out" ]; then
+        msg "$(i18n prefix_analysis)" "$(i18n prefix_no_symlink)"
+        return
+    fi
+    while read -r total missing runner; do
+        report+="$(i18n prefix_scan_row "$runner" "$total" "$missing")"$'\n'
+    done <<< "$out"
     msg "$(i18n cross_runner_refs)" "$(i18n cross_runner_report "$report" "$INTEGRATION_VERSION")"
 }
 
@@ -2957,6 +2950,7 @@ maintenance_menu() {
             "5" "$(i18n clean_ro)" \
             "6" "$(i18n uninstall)" \
             "7" "$(i18n runtime_recovery_title)" \
+            "8" "$(i18n prefix_analysis)" \
             "0" "$(i18n back)")" || return
         case "$choice" in
             1) verify_install ;;
@@ -2966,6 +2960,7 @@ maintenance_menu() {
             5) orphan_runner_protections ;;
             6) uninstall_menu ;;
             7) runtime_recovery_menu ;;
+            8) scan_prefix_refs ;;
             0|"") return ;;
         esac
     done

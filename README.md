@@ -19,6 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-x
 
 This build checks the prefix actually used at launch and keeps other runners’ bottles separate. Wine module links from a previous runner use the selected runner’s matching architecture, even when the previous runner is still installed. A runner that ships `winedmo.dll` in its default prefix and has retired `winegstreamer.dll` no longer needs the previous runner’s media links. Unresolved modules still stop the launch before changes are applied.
 
+In **Maintenance**, choose **Check Windows links in a prefix** to count absolute and relative references by runner and see how many targets are missing. This check reads `drive_c/windows` in a `.wine` directory or an already mounted prefix. It never mounts or changes an archive.
+
 ## Artitux and LinUwUx
 
 For a `.wine` or `.wsquashfs` game, place its compatible library next to the executable and add the matching variable to the existing `ENV=` line in `autorun.cmd`.

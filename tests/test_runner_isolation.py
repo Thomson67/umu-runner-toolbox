@@ -226,6 +226,49 @@ class IsolationTests(unittest.TestCase):
             self.assertFalse(link.samefile(font))
             self.assertEqual(previous.read_bytes(), b'OTTOold')
 
+    def test_x64_legacy_library_directory_in_both_directions(self):
+        for old, new in [('lib64','lib'), ('lib','lib64')]:
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                runners = root / 'custom'
+                selected = runners / 'new'
+                module = selected / 'files' / new / 'wine/x86_64-windows/ddraw.dll'
+                module.parent.mkdir(parents=True)
+                module.write_bytes(self.pe(0x8664))
+                prefix = root / 'Example.wine'
+                link = prefix / 'drive_c/windows/system32/ddraw.dll'
+                link.parent.mkdir(parents=True)
+                link.symlink_to(runners / 'old' / old / 'wine/x86_64-windows/ddraw.dll')
+                isolation.isolate(prefix, runners, selected)
+                self.assertEqual(link.read_bytes(), self.pe(0x8664))
+                self.assertFalse(link.samefile(module))
+
+    def test_scan_counts_absolute_and_relative_links_without_modifications(self):
+        import os
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            runners = root/'custom'
+            installed = runners/'current runner/files/valid.dll'
+            installed.parent.mkdir(parents=True)
+            installed.write_bytes(b'original')
+            prefix = root / 'Example.wine'
+            windows = prefix / 'drive_c/windows'
+            windows.mkdir(parents=True)
+            relative = windows/'relative.dll'
+            relative.symlink_to(os.path.relpath(installed, windows))
+            (windows/'missing.dll').symlink_to(runners/'removed/files/missing.dll')
+            saves = root/'saves'
+            saves.mkdir()
+            (saves/'untouched').symlink_to(installed)
+            (windows/'other').symlink_to(saves)
+            result = subprocess.run(['python3', '-I', isolation.__file__, '--scan',
+                                     prefix,'--runners',runners], text=True, capture_output=True, check=True)
+            self.assertEqual(result.stdout.splitlines(), ['1 0 current runner', '1 1 removed'])
+            self.assertTrue(relative.is_symlink())
+            self.assertTrue((windows/'missing.dll').is_symlink())
+            self.assertTrue((saves/'untouched').is_symlink())
+            self.assertEqual(installed.read_bytes(), b'original')
+
     def test_theme_resource_link_in_nested_windows_directory_is_repaired(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); runners = root / 'runners'; selected = runners / 'GE-Proton11-7-UMU'
