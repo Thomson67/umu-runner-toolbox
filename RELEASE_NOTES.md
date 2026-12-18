@@ -1,3 +1,21 @@
+# UMU Runner Toolbox v0.14.0-test1
+
+## Français
+
+- Activez `CACHEDIR=` par jeu pour accéder directement aux caches existants. La copie et la synchronisation retour les excluent. Les montages sont privés à la session.
+- Dans **Paramètres → Écran de chargement UMU**, affichez la progression automatiquement après deux secondes, à chaque préparation, ou désactivez-la. Deux logos et un import PNG avec aperçu sont disponibles.
+- Le menu indique l’espace de travail économisé à la dernière copie. Les journaux détaillent les exclusions et les refus.
+- Fermez les jeux avant de lancer `bash install.sh` depuis le dossier du paquet extrait. L’installation conserve la configuration et met à niveau les runners gérés dont l’intégrité est valide. Testez d’abord avec un jeu et une sauvegarde de la bouteille.
+
+## English
+
+- Use `CACHEDIR=` per game to access existing caches directly. Both copy directions exclude those folders. Cache mounts stay private to the game session.
+- **Settings → UMU loading screen** offers automatic display after two seconds, always and disabled modes. Choose either bundled logo or import a PNG and preview the result.
+- The menu estimates temporary space saved on the last copy. Logs identify selected and rejected paths.
+- Close games and run `bash install.sh` from the extracted package directory. The installer preserves settings and upgrades managed runners that pass integrity verification. Try one backed-up bottle first.
+
+## v0.13.22
+
 ## Français
 
 **UMU Runner Toolbox v0.13.22 · intégration 3.10.22**

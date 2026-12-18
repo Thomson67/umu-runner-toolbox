@@ -10,6 +10,7 @@ Un parcours simple pour installer un runner, jouer et entretenir son installatio
 - [Les menus : à quoi sert chaque fonction ?](#menus)
 - [Compatibilité des jeux : GAMEID et correctifs](#compat)
 - [Manettes, affichage et caches graphiques](#controllers)
+- [Écran de chargement et caches par jeu](#loading)
 - [Sauvegardes et copies de travail : que conserve UMU ?](#saves)
 - [Mode direct : pour certains jeux particuliers](#direct)
 - [Maintenance : vérifier, réparer, nettoyer](#maintenance)
@@ -255,6 +256,28 @@ qui désactive tous les caches de Proton ou de Mesa.
 Le nettoyage des caches Mesa/RADV est proposé séparément dans Maintenance.
 Ils peuvent se reconstruire, avec un coût en temps de préparation et parfois
 des saccades temporaires. Ce n'est pas un entretien nécessaire après chaque jeu.
+
+<a id="loading"></a>
+
+## Écran de chargement et caches par jeu
+
+Dans Paramètres > Écran de chargement UMU, choisissez Automatique (après 2 secondes), Toujours ou Désactivé. L’écran se ferme avant le démarrage de Wine. Le pourcentage estime la copie du préfixe. Il peut avancer par paliers. Une copie récupérée ne relance pas cet écran.
+
+Essayez Aperçu pour voir le rendu. Choisissez le logo de la Toolbox, UMU Launcher ou un PNG personnel de 8 Mio maximum et de 4096 pixels maximum par côté. Le logo importé et les préférences sont conservés lors des mises à jour. Sans Pygame ou affichage compatible, le jeu peut démarrer sans cet écran.
+
+Pour éviter de recopier un cache volumineux, ajoutez une ligne distincte dans `autorun.cmd` du jeu .wine ou .wsquashfs. Respectez les majuscules du chemin sur le disque. Exemple pour deux dossiers existants
+
+```ini
+CACHEDIR=drive_c/users/steamuser/AppData/Local/larp/cache;drive_c/users/steamuser/AppData/Local/Temp
+```
+
+Séparez les dossiers par un point-virgule. Les espaces sont acceptés. Plusieurs lignes `CACHEDIR` sont possibles. Laissez cette option absente pour garder la copie complète. Un répertoire créé au premier lancement devient éligible au lancement suivant.
+
+Réservez cette option aux dossiers temporaires. Les écritures et suppressions du jeu s’y appliquent immédiatement, même en cas d’arrêt brutal. UMU exclut les caches sélectionnés à la copie et au retour. Les autres données et les sauvegardes suivent la procédure habituelle.
+
+Les dossiers doivent se trouver sous `drive_c/users/<profil>/AppData/Local`, LocalLow ou Roaming, ou sous `drive_c/ProgramData/<application>`. Leur nom doit se terminer par cache ou caches, ou être Temp ou tmp. Les redirections, les montages imbriqués et les chevauchements avec `SAVEDIR` sont refusés. Évitez les chemins imbriqués. En cas d’indisponibilité des montages privés, UMU conserve la copie complète. Certains jeux Artitux ou LinUwUx utilisent un préfixe privé ou un compte sans accès en écriture. La copie normale reste alors active.
+
+Le menu affiche le volume estimé des caches exclus de la dernière copie. Le journal `runner-*.log` précise les chemins retenus (cache_bound), les refus (cachedir_ignored) et l’estimation en Kio (runtime_space_cache_excluded_kib). Il s’agit d’espace de travail économisé. Les caches d’origine restent dans la bouteille.
 
 <a id="saves"></a>
 

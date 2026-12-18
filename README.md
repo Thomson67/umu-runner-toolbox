@@ -8,6 +8,16 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **[Stable release v0.13.22](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.13.22)** · Runner integration **3.10.22** · [Installation](#installation)
 
+## Test build v0.14.0-test1 · integration 3.11.0-test1
+
+[Guide français](docs/README_FR.md#loading) · [English guide](docs/GUIDE_EN.md#loading)
+
+For split Wine prefixes, the new optional `CACHEDIR=` line in `autorun.cmd` keeps selected existing cache directories in place. The game writes directly to the original directories. Both copy directions exclude these paths. All cache mounts live in a private mount namespace. If preflight cannot establish isolation, the full prefix is copied. A later bind failure stops launch. Resuming an interrupted runtime requires the same cache selection.
+
+Use **Settings → UMU loading screen** to preview or disable the optional progress display, choose a logo and see the estimated space saved. Automatic mode opens after two seconds. The helper uses Pygame and accepts PNG artwork. No game-specific menu, marker files or background processes are required.
+
+For local verification, run `python3 -m unittest discover -s tests -v`. On Linux with user namespaces and OverlayFS, `bash tests/check-cache-mounts.sh` exercises real directory mounts, SIGKILL recovery, direct mode and a merged overlay with a simulated game.
+
 ## Changes in v0.13.22
 
 - **Switching runners.** The Toolbox checks the prefix used at launch and leaves other runners’ bottles alone. For recognized Wine module links, it looks for the matching module and CPU architecture in the selected runner, even if the previous runner is still installed.

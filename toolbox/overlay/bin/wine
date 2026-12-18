@@ -129,7 +129,7 @@ unprotect_umu_runners() {
     UMU_PROTECTED_MOUNTS=()
 }
 
-log "===== Batocera UMU runner v3.10.22 ====="
+log "===== Batocera UMU runner v3.11.0-test1 ====="
 log "date=$(date -Is 2>/dev/null || date)"
 log "uid=$(id)"
 log "runner=$RUNNER_DIR"
@@ -348,6 +348,9 @@ RUNTIME_SAFE_TO_REMOVE=1
 RUNTIME_REUSED=0
 RUNTIME_RECOVERY_REASON="interrupted-or-unsynchronized"
 RUNTIME_HELPER="$RUNNER_DIR/umu-batocera/runtime-prefix.py"
+COPY_HELPER="$RUNNER_DIR/umu-batocera/prefix-copy.py"
+CACHE_PLAN='[]'
+CACHE_LAUNCH=()
 
 notify_runtime_recovery() {
     local language catalog message
@@ -588,10 +591,16 @@ expose_c_game_path() {
     C_GAME_PATH_TARGET="$target"
     # Mount AFTER the pfx bind: a plain parent bind does not carry submounts.
     # A directory bind also avoids Wine resolving a Unix symlink back to S:.
-    if ! mount --bind "$GAMEVIEW" "$target" 2>>"$LOG"; then
-        log "ERROR: C game bind failed: $GAMEVIEW -> $target"; return 1
+    if [ "${CACHE_PLAN:-[]}" != '[]' ]; then
+        # The child binds the game and caches together in a private namespace.
+        # The host never sees stale children on compatdata/pfx after SIGKILL.
+        log "runtime_c_game_private=1"
+    else
+        if ! mount --bind "$GAMEVIEW" "$target" 2>>"$LOG"; then
+            log "ERROR: C game bind failed: $GAMEVIEW -> $target"; return 1
+        fi
+        C_GAME_PATH_BOUND=1
     fi
-    C_GAME_PATH_BOUND=1
     log "runtime_c_game_source=$GAMEVIEW"
     log "runtime_c_game_target=$target"
     log "runtime_c_game_windows=C:\\$name"
@@ -656,6 +665,9 @@ cleanup_runtime_mounts() {
         fi
         PFX_BOUND=0
     fi
+    if [ "${GAMEVIEW_BOUND:-0}" -eq 0 ] && [ "${GAMEVIEW_MOUNTPOINT_CREATED:-0}" -eq 1 ] && [ -n "${GAMEVIEW_TARGET:-}" ]; then
+        rmdir -- "$GAMEVIEW_TARGET" 2>>"$LOG" || true
+    fi
     if [ "${GAMEVIEW_BOUND:-0}" -eq 1 ] && [ -n "${GAMEVIEW_TARGET:-}" ]; then
         if umount "$GAMEVIEW_TARGET" 2>>"$LOG" || umount -l "$GAMEVIEW_TARGET" 2>>"$LOG"; then
             if mountpoint -q "$GAMEVIEW_TARGET" 2>/dev/null; then
@@ -715,31 +727,21 @@ prepare_materialized_prefix() {
     mkdir -p "$MATERIALIZED_PREFIX/drive_c" || return 1
 }
 
-check_materialized_space() {
-    [ "${RUNTIME_REUSED:-0}" -eq 0 ] || return 0
-    local item name needed available
-    local -a items=()
-    for item in "$ORIGINAL_PREFIX_CANON"/* "$ORIGINAL_PREFIX_CANON"/.[!.]* "$ORIGINAL_PREFIX_CANON"/..?*; do
-        [ -e "$item" ] || [ -L "$item" ] || continue
-        case "$(basename "$item")" in drive_c|.umu-prefix-sync-*) continue ;; esac
-        items+=("$item")
-    done
-    for item in "$ORIGINAL_PREFIX_CANON/drive_c"/* "$ORIGINAL_PREFIX_CANON/drive_c"/.[!.]* "$ORIGINAL_PREFIX_CANON/drive_c"/..?*; do
-        [ -e "$item" ] || [ -L "$item" ] || continue
-        name="$(basename "$item")"
-        [ "$name" = "$GAME_DIR" ] && continue
-        [ -n "${UWT_GAME_BACKUP_NAME:-}" ] && [ "$name" = "$UWT_GAME_BACKUP_NAME" ] && continue
-        items+=("$item")
-    done
-    [ "${#items[@]}" -gt 0 ] || return 1
-    needed="$(set -o pipefail; du -sk -- "${items[@]}" 2>>"$LOG" | awk '{n+=$1} END {printf "%.0f", n}')" || return 1
-    available="$(df -Pk "$MATERIALIZED_PREFIX" 2>>"$LOG" | awk 'NR==2 {print $4}')"
-    case "$needed:$available" in *[!0-9:]*|:*|*:) log "ERROR: cannot estimate runtime free space"; return 1;; esac
-    log "runtime_space_needed_kib=$needed available_kib=$available reserve_kib=262144"
-    [ "$available" -ge "$((needed+262144))" ] || {
-        log "ERROR: insufficient free space for materialized prefix (256 MiB reserve); launch refused"
-        return 1
-    }
+copy_materialized_prefix() {
+    # Use one frozen plan for copy, launch and return, including HK+Start reuse.
+    local begin
+    begin="$(date +%s)"
+    log "runtime_copy_begin=$(date -Is 2>/dev/null || date)"
+    CACHE_PLAN="$(python3 -I "$COPY_HELPER" prepare "${ALIAS_MOUNT:-$ORIGINAL_PREFIX_CANON}" \
+        "$MATERIALIZED_PREFIX" "$$" "${UWT_GAME_BACKUP_NAME:-}" "$artitux_enabled" \
+        "$RUNTIME_REUSED" 2>>"$LOG")" || return 1
+    [ -n "$CACHE_PLAN" ] || return 1
+    log "runtime_cache_plan=$CACHE_PLAN"
+    log "runtime_copy_end=$(date -Is 2>/dev/null || date)"
+    log "runtime_copy_seconds=$(($(date +%s)-begin))"
+    log "runtime_materialized_size=$(du -sh "$MATERIALIZED_PREFIX" 2>/dev/null | awk '{print $1}')"
+    log "runtime_real_prefix=$MATERIALIZED_PREFIX"
+    log "runtime_excluded_game=$GAME_REL"
 }
 
 if ! protect_all_umu_runners_ro; then
@@ -851,34 +853,7 @@ if [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
     # Materialize the merged Wine prefix, excluding the complete game directory.
     RUNTIME_KEY="$(printf 'compressed-pfx|%s|%s' "$compressed_anchor" "$RUNNER_DIR" | cksum | awk '{print $1}')"
     MATERIALIZED_PREFIX="/userdata/system/umu/materialized-prefixes/${alias_safe}-${RUNTIME_KEY}"
-    prepare_materialized_prefix && check_materialized_space || exit 82
-
-    COPY_START="$(date +%s)"
-    log "runtime_copy_begin=$(date -Is 2>/dev/null || date)"
-    if [ "$RUNTIME_REUSED" -eq 0 ]; then
-    for COPY_ITEM in "$ALIAS_MOUNT"/* "$ALIAS_MOUNT"/.[!.]* "$ALIAS_MOUNT"/..?*; do
-        [ -e "$COPY_ITEM" ] || [ -L "$COPY_ITEM" ] || continue
-        case "$(basename "$COPY_ITEM")" in drive_c|.umu-prefix-sync-*) continue ;; esac
-        cp -a "$COPY_ITEM" "$MATERIALIZED_PREFIX/" 2>>"$LOG" || {
-            log "ERROR: compressed-prefix prefix-root copy failed: $COPY_ITEM"; exit 80;
-        }
-    done
-    for COPY_ITEM in "$ALIAS_MOUNT/drive_c"/* "$ALIAS_MOUNT/drive_c"/.[!.]* "$ALIAS_MOUNT/drive_c"/..?*; do
-        [ -e "$COPY_ITEM" ] || [ -L "$COPY_ITEM" ] || continue
-        [ "$(basename "$COPY_ITEM")" = "$GAME_DIR" ] && continue
-        cp -a "$COPY_ITEM" "$MATERIALIZED_PREFIX/drive_c/" 2>>"$LOG" || {
-            log "ERROR: compressed-prefix drive_c copy failed: $COPY_ITEM"; exit 80;
-        }
-    done
-    fi
-    COPY_END="$(date +%s)"
-    COPY_SECONDS=$((COPY_END-COPY_START))
-    COPY_SIZE="$(du -sh "$MATERIALIZED_PREFIX" 2>/dev/null | awk '{print $1}')"
-    log "runtime_copy_end=$(date -Is 2>/dev/null || date)"
-    log "runtime_copy_seconds=$COPY_SECONDS"
-    log "runtime_materialized_size=$COPY_SIZE"
-    log "runtime_real_prefix=$MATERIALIZED_PREFIX"
-    log "runtime_excluded_game=$GAME_REL"
+    prepare_materialized_prefix && copy_materialized_prefix || exit 82
 
     # Bind Batocera's MERGED game directory outside the pfx. Unlike earlier split-prefix test this
     # source is ALIAS_MOUNT (the live OverlayFS view), never the SquashFS lowerdir.
@@ -895,10 +870,13 @@ if [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
         mkdir -p "$GAMEVIEW"
         GAMEVIEW_TARGET="$GAMEVIEW"
         GAMEVIEW_MOUNTPOINT_CREATED=1
-        if ! mount --bind "$GAME_SOURCE" "$GAMEVIEW" 2>>"$LOG"; then
+        if [ "${CACHE_PLAN:-[]}" != '[]' ]; then
+            log "runtime_gameview_private=1"
+        elif mount --bind "$GAME_SOURCE" "$GAMEVIEW" 2>>"$LOG"; then
+            GAMEVIEW_BOUND=1
+        else
             log "ERROR: compressed-prefix merged gameview bind failed: $GAME_SOURCE -> $GAMEVIEW"; exit 81;
         fi
-        GAMEVIEW_BOUND=1
     fi
 
     EXE_ABS="$GAMEVIEW/$EXE_IN_GAME"
@@ -917,7 +895,7 @@ if [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
     log "runtime_gameview_bind=$GAMEVIEW_BOUND"
     log "runtime_pfx_overlay_bypassed=1"
     log "runtime_exe=$EXE_ABS"
-    log "runtime_exe_exists=$([ -e "$EXE_ABS" ] && echo 1 || echo 0)"
+    log "runtime_exe_exists=$([ -e "$GAME_SOURCE/$EXE_IN_GAME" ] && echo 1 || echo 0)"
     log "runtime_cwd=$UMU_CWD"
 fi
 
@@ -1016,34 +994,8 @@ if [ "$WINE_SPLIT_PREFIX" -eq 1 ]; then
     wine_safe="$(printf '%s' "$wine_anchor" | tr -c 'A-Za-z0-9._-' '_')"
     RUNTIME_KEY="$(printf 'wine-split-pfx|%s|%s' "$wine_anchor" "$RUNNER_DIR" | cksum | awk '{print $1}')"
     MATERIALIZED_PREFIX="/userdata/system/umu/materialized-prefixes/${wine_safe}-${RUNTIME_KEY}"
-    prepare_materialized_prefix && check_materialized_space || exit 82
-
-    COPY_START="$(date +%s)"
     log "wine_split_prefix=1"
-    log "runtime_copy_begin=$(date -Is 2>/dev/null || date)"
-    if [ "$RUNTIME_REUSED" -eq 0 ]; then
-    for COPY_ITEM in "$ORIGINAL_PREFIX_CANON"/* "$ORIGINAL_PREFIX_CANON"/.[!.]* "$ORIGINAL_PREFIX_CANON"/..?*; do
-        [ -e "$COPY_ITEM" ] || [ -L "$COPY_ITEM" ] || continue
-        case "$(basename "$COPY_ITEM")" in drive_c|.umu-prefix-sync-*) continue ;; esac
-        cp -a "$COPY_ITEM" "$MATERIALIZED_PREFIX/" 2>>"$LOG" || {
-            log "ERROR: wine split prefix-root copy failed: $COPY_ITEM"; exit 82;
-        }
-    done
-    for COPY_ITEM in "$ORIGINAL_PREFIX_CANON/drive_c"/* "$ORIGINAL_PREFIX_CANON/drive_c"/.[!.]* "$ORIGINAL_PREFIX_CANON/drive_c"/..?*; do
-        [ -e "$COPY_ITEM" ] || [ -L "$COPY_ITEM" ] || continue
-        [ "$(basename "$COPY_ITEM")" = "$GAME_DIR" ] && continue
-        [ -n "$UWT_GAME_BACKUP_NAME" ] && [ "$(basename "$COPY_ITEM")" = "$UWT_GAME_BACKUP_NAME" ] && continue
-        cp -a "$COPY_ITEM" "$MATERIALIZED_PREFIX/drive_c/" 2>>"$LOG" || {
-            log "ERROR: wine split drive_c copy failed: $COPY_ITEM"; exit 82;
-        }
-    done
-    fi
-    COPY_END="$(date +%s)"
-    log "runtime_copy_end=$(date -Is 2>/dev/null || date)"
-    log "runtime_copy_seconds=$((COPY_END-COPY_START))"
-    log "runtime_materialized_size=$(du -sh "$MATERIALIZED_PREFIX" 2>/dev/null | awk '{print $1}')"
-    log "runtime_real_prefix=$MATERIALIZED_PREFIX"
-    log "runtime_excluded_game=$GAME_REL"
+    prepare_materialized_prefix && copy_materialized_prefix || exit 82
 
     GAME_SOURCE="$ORIGINAL_PREFIX_CANON/$GAME_REL"
     [ -d "$GAME_SOURCE" ] || { log "ERROR: wine split game directory missing: $GAME_SOURCE"; exit 83; }
@@ -1058,10 +1010,13 @@ if [ "$WINE_SPLIT_PREFIX" -eq 1 ]; then
         mkdir -p "$GAMEVIEW"
         GAMEVIEW_TARGET="$GAMEVIEW"
         GAMEVIEW_MOUNTPOINT_CREATED=1
-        if ! mount --bind "$GAME_SOURCE" "$GAMEVIEW" 2>>"$LOG"; then
+        if [ "${CACHE_PLAN:-[]}" != '[]' ]; then
+            log "runtime_gameview_private=1"
+        elif mount --bind "$GAME_SOURCE" "$GAMEVIEW" 2>>"$LOG"; then
+            GAMEVIEW_BOUND=1
+        else
             log "ERROR: wine split gameview bind failed: $GAME_SOURCE -> $GAMEVIEW"; exit 83;
         fi
-        GAMEVIEW_BOUND=1
     fi
 
     EXE_ABS="$GAMEVIEW/$EXE_IN_GAME"
@@ -1082,7 +1037,7 @@ if [ "$WINE_SPLIT_PREFIX" -eq 1 ]; then
     log "runtime_gameview_bind=$GAMEVIEW_BOUND"
     log "runtime_wine_direct_pfx_bypassed=1"
     log "runtime_exe=$EXE_ABS"
-    log "runtime_exe_exists=$([ -e "$EXE_ABS" ] && echo 1 || echo 0)"
+    log "runtime_exe_exists=$([ -e "$GAME_SOURCE/$EXE_IN_GAME" ] && echo 1 || echo 0)"
     log "runtime_cwd=$UMU_CWD"
 fi
 
@@ -1170,9 +1125,11 @@ persist_split_wine_prefix() {
     # Mirror matching directories in place. Removing whole OverlayFS roots
     # (notably dosdevices) can fail even though their entries are writable.
     # Replace files privately so a destination hardlink never modifies a runner.
-    if ! python3 - "$source" "$target" "$GAME_DIR" "${UWT_GAME_BACKUP_NAME:-}" >>"$LOG" 2>&1 <<'PREFIX_RETURN_SYNC'
+    if ! python3 - "$source" "$target" "$GAME_DIR" "${UWT_GAME_BACKUP_NAME:-}" \
+        "${CACHE_PLAN:-[]}" >>"$LOG" 2>&1 <<'PREFIX_RETURN_SYNC'
 from pathlib import Path
 import filecmp
+import json
 import os
 import shutil
 import stat
@@ -1182,6 +1139,18 @@ import uuid
 
 source, target = map(Path, sys.argv[1:3])
 game, backup = sys.argv[3:5]
+caches = {Path(p) for p in json.loads(sys.argv[5])}
+# Validate both chains BEFORE the first write. A missing, replaced or
+# redirected ancestor must never let a recursive removal bypass exclusions.
+for cache in caches:
+    if cache.parts[:1] != ('drive_c',) or '..' in cache.parts or len(cache.parts) < 4:
+        raise ValueError(f'unsafe cache exclusion: {cache}')
+    for root in (source, target):
+        folder = root / cache
+        if not folder.is_dir() or folder.resolve(strict=True) != folder:
+            raise ValueError(f'changed cache parent: {folder}')
+    if any((source / cache).iterdir()):
+        raise ValueError(f'unexpected data in cache placeholder: {cache}')
 reserved = '.umu-prefix-sync-'
 unchanged = 0
 unchanged_bytes = 0
@@ -1195,10 +1164,10 @@ def remove(path):
         shutil.rmtree(path)
 
 def excluded(relative, name):
-    if name.startswith(reserved):
+    if name.startswith(reserved) or relative / name in caches:
         return True
     if relative == Path('.'):
-        return name.lower() == 'autorun.cmd'
+        return name.lower() in ('autorun.cmd', '.umu-cache-binds.list')
     return relative == Path('drive_c') and name in {game, backup} - {''}
 
 def attributes(path):
@@ -1625,7 +1594,7 @@ log "PROTONPATH=$PROTONPATH"
 log "UMU_RUN=$UMU_RUN"
 
 # v3.9.3: the split .wine gameview is also outside the original bottle.
-if [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ]; then
+if [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ] && [ "$CACHE_PLAN" = '[]' ]; then
     log "original_pwd=$PWD"
     log "umu_cwd=$UMU_CWD"
     if ! cd "$UMU_CWD"; then
@@ -1637,7 +1606,7 @@ fi
 # v3.6.1: pressure-vessel inherits the caller cwd. For compressed games we must
 # enter the alias path before starting UMU, otherwise bwrap still tries to chdir
 # back into /var/run/wine/... and aborts even though EXE itself is under /userdata.
-if [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
+if [ "$COMPRESSED_OVERLAY" -eq 1 ] && [ "$CACHE_PLAN" = '[]' ]; then
     UMU_CWD="${UMU_CWD:-$ALIAS_MOUNT}"
     if [ ! -d "$UMU_CWD" ]; then
         log "ERROR: translated UMU cwd does not exist: $UMU_CWD"
@@ -1690,7 +1659,13 @@ if ! expose_c_game_path; then
     log "ERROR: cannot expose stable C game path; launch refused"
     exit 96
 fi
-if [ "$C_GAME_PATH_BOUND" -eq 1 ] && [ "$UMU_DIRECT_GAME_ENABLED" -eq 0 ]; then
+if [ "$CACHE_PLAN" != '[]' ]; then
+    cache_game=""
+    [ "$C_GAME_PATH_CREATED" -ne 1 ] || cache_game="$GAME_DIR"
+    CACHE_LAUNCH=(python3 -I "$COPY_HELPER" launch "${ALIAS_MOUNT:-$ORIGINAL_PREFIX_CANON}"
+        "$MATERIALIZED_PREFIX" "$PFX_MOUNT" "$CACHE_PLAN" "$artitux_enabled"
+        "$cache_game" "$GAME_SOURCE" "$GAMEVIEW" "$UMU_CWD")
+elif [ "$C_GAME_PATH_BOUND" -eq 1 ] && [ "$UMU_DIRECT_GAME_ENABLED" -eq 0 ]; then
     cd "$UMU_CWD" || { log "ERROR: cannot enter C game working directory"; exit 96; }
 fi
 UMU_EXE="$exe"
@@ -1716,13 +1691,13 @@ if [ "$artitux_enabled" = 1 ]; then
         log "ERROR: Artitux expects a .wine or .wsquashfs with its game under drive_c"
         rc=2
     else
-        python3 -I /userdata/system/umu/toolbox/artitux/session.py "$$" "$IDENTITY_ANCHOR" \
+        "${CACHE_LAUNCH[@]}" python3 -I /userdata/system/umu/toolbox/artitux/session.py "$$" "$IDENTITY_ANCHOR" \
             "$MATERIALIZED_PREFIX" "$GAMEVIEW" "$RUNNER_DIR" "$UMU_RUN" "$EXE_IN_GAME" \
             "$artitux_library" "${launch_args[@]}" >>"$LOG" 2>&1
         rc=$?
     fi
 else
-    python3 "$ROOT_BRIDGE" "$UMU_RUN" "$UMU_EXE" "${launch_args[@]}" >> "$LOG" 2>&1
+    "${CACHE_LAUNCH[@]}" python3 "$ROOT_BRIDGE" "$UMU_RUN" "$UMU_EXE" "${launch_args[@]}" >> "$LOG" 2>&1
     rc=$?
 fi
 # Leave the bind-mounted alias before EXIT cleanup so normal umount is not kept

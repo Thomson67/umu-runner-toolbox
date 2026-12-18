@@ -48,7 +48,7 @@ if __name__ == '__main__':
 ''')
         self.helper.write_text(helper)
         block = WRAPPER[WRAPPER.index('DIRECT_SAVE_PATH=""'):WRAPPER.index('trap cleanup_runtime_mounts EXIT')]
-        prepare = WRAPPER[WRAPPER.index('prepare_materialized_prefix() {'):WRAPPER.index('check_materialized_space() {')]
+        prepare = WRAPPER[WRAPPER.index('prepare_materialized_prefix() {'):WRAPPER.index('copy_materialized_prefix() {')]
         persist = WRAPPER[WRAPPER.index('persist_split_wine_prefix() {'):WRAPPER.index('# v3.9.2: every materialized-prefix session')]
         block = block.replace('/userdata/saves/windows/*', str(self.root / 'saves') + '/*')
         prepare = prepare.replace('/userdata/system/umu/.materialized-prefix.lock', str(self.base / '.materialized-prefix.lock'))

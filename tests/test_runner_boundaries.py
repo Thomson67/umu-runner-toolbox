@@ -134,6 +134,10 @@ class RunnerBoundaries(unittest.TestCase):
         shutil.copytree(TOOL / 'overlay', runner)
         helper = runner / 'umu-batocera/prefix-isolation.py'
         helper.write_bytes(b'old helper')
+        for extra in ('umu-splash.py', 'prefix-copy.py'):
+            (runner/'umu-batocera'/extra).unlink()
+        (dest / 'config/splash-logo.png').write_bytes(b'custom')
+        (dest / 'config/splash-mode').write_text('always')
         manifest = runner / 'umu-batocera/integrity.sha256'
         manifest.write_text(hashlib.sha256(b'old helper').hexdigest() + '  umu-batocera/prefix-isolation.py\n')
         branch = 'test-integration'
@@ -163,6 +167,12 @@ class RunnerBoundaries(unittest.TestCase):
         result = subprocess.run(['bash',ROOT / 'install.sh'], env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(config.read_text(), 'fr')
+        self.assertEqual((dest / 'config/splash-logo.png').read_bytes(), b'custom')
+        self.assertEqual((dest / 'config/splash-mode').read_text(), 'always')
+        for extra in ('umu-splash.py', 'prefix-copy.py'):
+            self.assertEqual((runner/'umu-batocera'/extra).read_bytes(),
+                             (TOOL/'overlay/umu-batocera'/extra).read_bytes())
+            self.assertIn('  umu-batocera/' + extra, manifest.read_text())
         self.assertEqual((dest/'VERSION').read_bytes(), (ROOT/'VERSION').read_bytes())
         self.assertEqual(helper.read_bytes(), (TOOL / 'overlay/umu-batocera/prefix-isolation.py').read_bytes())
         self.assertEqual(len(list((dest.parent/'backups').glob('toolbox-v0.13.21-*'))), 1)

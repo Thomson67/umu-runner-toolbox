@@ -8,8 +8,14 @@ import unittest
 
 WRAPPER = (Path(__file__).resolve().parents[1] / 'toolbox/overlay/bin/wine').read_text()
 DETECT = WRAPPER[WRAPPER.index('uwt_update_backup_name() {'):WRAPPER.index('UWT_GAME_BACKUP_NAME=""')]
-START = WRAPPER.index('    for COPY_ITEM in "$ORIGINAL_PREFIX_CANON/drive_c"', WRAPPER.index('UWT_GAME_BACKUP_NAME=""'))
-COPY = WRAPPER[START:WRAPPER.index('    fi\n    COPY_END=', START)]
+HELPER = Path(__file__).resolve().parents[1] / 'toolbox/overlay/umu-batocera/prefix-copy.py'
+COPY = """python3 -I - "$HELPER" "$ORIGINAL_PREFIX_CANON" "$MATERIALIZED_PREFIX" "$UWT_GAME_BACKUP_NAME" 2>>"$LOG" <<'PY_COPY'
+from pathlib import Path
+import runpy, sys
+runpy.run_path(sys.argv[1])['copy_prefix'](Path(sys.argv[2]), Path(sys.argv[3]), 'Game', sys.argv[4], [], lambda pct: None)
+PY_COPY
+[ "$?" = 0 ] || exit 87
+"""
 PERSIST = WRAPPER[WRAPPER.index('persist_split_wine_prefix() {'):WRAPPER.index('# v3.9.2: every materialized-prefix session')]
 
 
@@ -68,7 +74,7 @@ fi
 echo new-prefix-data > "$MATERIALIZED_PREFIX/drive_c/windows/new.dll"
 ''' + persist + '\npersist_split_wine_prefix\n'
             result = subprocess.run(['bash', '-c', command], capture_output=True, text=True,
-                env=dict(os.environ, ORIGINAL_PREFIX_CANON=str(prefix), GAME_DIR='Game',
+                env=dict(os.environ, HELPER=str(HELPER), ORIGINAL_PREFIX_CANON=str(prefix), GAME_DIR='Game',
                          MATERIALIZED_PREFIX=str(runtime), WINE_SPLIT_PREFIX='1', LOG='/dev/null'))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, '')

@@ -1,6 +1,20 @@
 # UMU Runner Toolbox - English
 # shellcheck shell=bash
 I18N=(
+  [splash_title]="UMU loading screen"
+  [splash_description]="%s  •  Logo %s\nLast prefix copy — %s MiB of caches excluded (estimate).\nSettings apply on the next launch."
+  [splash_auto]="Automatic after 2 seconds"
+  [splash_always]="Always show during preparation"
+  [splash_off]="Disabled"
+  [splash_default]="UMU Runner Toolbox logo (default)"
+  [splash_launcher]="UMU Launcher logo"
+  [splash_custom]="custom"
+  [splash_import]="Import a PNG logo…"
+  [splash_pick]="Select a PNG (8 MiB, up to 4096 × 4096)"
+  [splash_preview]="3-second preview"
+  [splash_invalid]="Import failed. Check the PNG format, dimensions, file size and Pygame availability."
+  [splash_unavailable]="Preview unavailable. Check Pygame and your display session. Games can still start without this screen."
+  [splash_write_error]="Could not save this setting."
   [runtime_recovery_title]="Retained UMU copies"
   [runtime_sync_failed_notification]="UMU: changes could not be synchronized. Working copy retained. Open UMU Toolbox > Maintenance > Retained UMU copies."
   [runtime_recovery_prompt]="Some working copies were not synchronized or come from an older integration. They may contain useful changes.\\n\\n%s\\n\\nReview them now? You can also find them under Maintenance > Retained UMU copies."

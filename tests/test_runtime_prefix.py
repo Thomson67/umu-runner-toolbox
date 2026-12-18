@@ -375,32 +375,38 @@ class StaleAdapterTests(unittest.TestCase):
 
 class SpacePreflightTests(unittest.TestCase):
     def test_estimate_excludes_game_and_owned_backup_and_refuses_full_disk(self):
-        block = WRAPPER[WRAPPER.index('check_materialized_space() {'):WRAPPER.index('if ! protect_all_umu_runners_ro;', WRAPPER.index('check_materialized_space() {'))]
+        spec = importlib.util.spec_from_file_location('copy_helper', ROOT / 'toolbox/overlay/umu-batocera/prefix-copy.py')
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / 'Game.wine'
             for name in ('Game', 'Game.bak', 'windows', 'Unrelated.bak'):
                 (source / 'drive_c' / name).mkdir(parents=True)
             (source / 'system.reg').write_text('registry')
-            script = '''set -u
-log() { :; }
-du() { printf '%s\\n' "$@" > "$TRACE"; printf '1024 prefix\\n'; }
-df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 100 50 %s 50%% /\\n' "$AVAILABLE"; }
-''' + block + '\ncheck_materialized_space\n'
-            for free, code in (('400000', 0), ('1024', 1)):
-                result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=dict(os.environ,
-                    ORIGINAL_PREFIX_CANON=str(source), GAME_DIR='Game', UWT_GAME_BACKUP_NAME='Game.bak',
-                    MATERIALIZED_PREFIX=str(root), LOG='/dev/null', TRACE=str(root / 'trace'), AVAILABLE=free))
-                self.assertEqual(result.returncode, code, result.stderr)
-                estimated = (root / 'trace').read_text().splitlines()
-                self.assertNotIn(str(source / 'drive_c/Game'), estimated)
-                self.assertNotIn(str(source / 'drive_c/Game.bak'), estimated)
-                self.assertIn(str(source / 'drive_c/Unrelated.bak'), estimated)
+            for free in (1024, 400000):
+                destination = root / str(free)
+                (destination / 'drive_c').mkdir(parents=True)
+                with patch.object(shutil, 'disk_usage') as disk, \
+                        patch.object(helper, 'size_kib', wraps=helper.size_kib) as estimate:
+                    disk.return_value.free = free * 1024
+                    args = (source, destination, 'Game', 'Game.bak', [], lambda pct: None)
+                    if free == 1024:
+                        with self.assertRaisesRegex(ValueError, 'insufficient'):
+                            helper.copy_prefix(*args)
+                        self.assertFalse((destination / 'system.reg').exists())
+                    else:
+                        helper.copy_prefix(*args)
+                        self.assertTrue((destination / 'system.reg').exists())
+                    estimated = [path for call in estimate.call_args_list for path in call.args[0]]
+                    self.assertNotIn(source / 'drive_c/Game', estimated)
+                    self.assertNotIn(source / 'drive_c/Game.bak', estimated)
+                    self.assertIn(source / 'drive_c/Unrelated.bak', estimated)
 
 
 class LifecycleOrderTests(unittest.TestCase):
     def test_both_copy_paths_are_guarded_and_no_longer_delete_old_runtime(self):
-        self.assertEqual(WRAPPER.count('prepare_materialized_prefix && check_materialized_space'), 2)
+        self.assertEqual(WRAPPER.count('prepare_materialized_prefix && copy_materialized_prefix'), 2)
         self.assertNotIn('rm -rf "$MATERIALIZED_PREFIX"', WRAPPER)
         launch = WRAPPER.index('python3 "$ROOT_BRIDGE" "$UMU_RUN" "$UMU_EXE"')
         self.assertLess(WRAPPER.index('RUNTIME_SAFE_TO_REMOVE=0', WRAPPER.index('log "umu_exe=')), launch)

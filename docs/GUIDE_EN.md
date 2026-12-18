@@ -10,6 +10,7 @@ Install a runner, play and maintain your setup. The same guide is available offl
 - [A tour of the menus](#menus)
 - [Game compatibility: GAMEID and fixes](#compat)
 - [Controllers, display and graphics caches](#controllers)
+- [Loading screen and per-game caches](#loading)
 - [Saves and working copies: what does UMU keep?](#saves)
 - [Direct mode: an option for particular games](#direct)
 - [Maintenance: check, repair and clean](#maintenance)
@@ -210,6 +211,28 @@ It does not disable every Proton or Mesa cache.
 Maintenance separately offers optional Mesa/RADV cache deletion. These
 caches rebuild, potentially causing preparation delays and temporary stutter.
 There is no need to clear them after every game.
+
+<a id="loading"></a>
+
+## Loading screen and per-game caches
+
+In Settings > UMU loading screen choose Automatic (after two seconds), Always or Disabled. The screen closes before Wine starts. The percentage estimates prefix copy progress and may advance in steps. Resuming an interrupted copy skips the display.
+
+Use Preview to try the screen. Choose the Toolbox logo, UMU Launcher or a custom PNG up to 8 MiB and 4096 pixels per side. Updates keep the imported image and settings. If Pygame or a usable display is missing, the game can still launch.
+
+To avoid copying large caches, add a separate line in the game's `autorun.cmd` for a split .wine or .wsquashfs prefix. Match the exact path and case on disk. This example selects two existing directories.
+
+```ini
+CACHEDIR=drive_c/users/steamuser/AppData/Local/larp/cache;drive_c/users/steamuser/AppData/Local/Temp
+```
+
+Separate directories with semicolons. Spaces and multiple `CACHEDIR` lines are supported. Omit the option for a full copy. A folder created on first launch becomes eligible on the next launch.
+
+Select disposable data only. Game writes and deletions take effect immediately, even during an interrupted session. UMU excludes the selected paths from both outgoing and return copies. Saves and other data follow their usual synchronization rules.
+
+Paths must be under `drive_c/users/<profile>/AppData/Local`, LocalLow or Roaming, or `drive_c/ProgramData/<application>`. Names must end in cache or caches, or be Temp or tmp. Redirects, nested mounts and overlaps with `SAVEDIR` are rejected. Avoid nested selections. If private mounts are unavailable, UMU keeps the full copy. The same applies to Artitux or LinUwUx sessions with a separate private prefix or no write access for the game account.
+
+The menu shows the estimated cache volume excluded from the latest copy. Look for cache_bound, cachedir_ignored and runtime_space_cache_excluded_kib in `runner-*.log`. The estimate describes temporary space saved. The original caches remain in the bottle.
 
 <a id="saves"></a>
 

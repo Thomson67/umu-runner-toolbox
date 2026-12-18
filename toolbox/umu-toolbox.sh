@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.13.22"
-INTEGRATION_VERSION="3.10.22"
+TOOLBOX_VERSION="0.14.0-test1"
+INTEGRATION_VERSION="3.11.0-test1"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"
@@ -311,6 +311,8 @@ manifest_files() {
         umu-batocera/umu-root-runner.py \
         umu-batocera/prefix-isolation.py \
         umu-batocera/runtime-prefix.py \
+        umu-batocera/prefix-copy.py \
+        umu-batocera/umu-splash.py \
         umu-batocera/umu-gameid-resolver.py \
         umu-batocera/data/umu-database.csv \
         files/bin/wine \
@@ -1909,6 +1911,8 @@ upgrade_integration() {
            ! cp -a "$OVERLAY/bin/wineserver" "$tmpstage/bin/wineserver" ||
            ! cp -a "$OVERLAY/umu-batocera/prefix-isolation.py" "$tmpstage/umu-batocera/prefix-isolation.py" ||
            ! cp -a "$OVERLAY/umu-batocera/runtime-prefix.py" "$tmpstage/umu-batocera/runtime-prefix.py" ||
+           ! cp -a "$OVERLAY/umu-batocera/prefix-copy.py" "$tmpstage/umu-batocera/prefix-copy.py" ||
+           ! cp -a "$OVERLAY/umu-batocera/umu-splash.py" "$tmpstage/umu-batocera/umu-splash.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-root-runner.py" "$tmpstage/umu-batocera/umu-root-runner.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-gameid-resolver.py" "$tmpstage/umu-batocera/umu-gameid-resolver.py" ||
            ! cp -a "$OVERLAY/umu-batocera/data/umu-database.csv" "$tmpstage/umu-batocera/data/umu-database.csv"; then
@@ -1920,6 +1924,8 @@ upgrade_integration() {
            ! mv -fT "$tmpstage/bin/wineserver" "$base/bin/wineserver" ||
            ! mv -fT "$tmpstage/umu-batocera/prefix-isolation.py" "$base/umu-batocera/prefix-isolation.py" ||
            ! mv -fT "$tmpstage/umu-batocera/runtime-prefix.py" "$base/umu-batocera/runtime-prefix.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/prefix-copy.py" "$base/umu-batocera/prefix-copy.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/umu-splash.py" "$base/umu-batocera/umu-splash.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-root-runner.py" "$base/umu-batocera/umu-root-runner.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-gameid-resolver.py" "$base/umu-batocera/umu-gameid-resolver.py" ||
            ! mv -fT "$tmpstage/umu-batocera/data/umu-database.csv" "$base/umu-batocera/data/umu-database.csv"; then
@@ -2986,12 +2992,7 @@ update_toolbox() {
         msg "$(i18n toolbox_update_title)" "$(i18n update_current "$TOOLBOX_VERSION")"
         return
     fi
-    if ! python3 - "$TOOLBOX_VERSION" "$latest" <<'PYVER'
-import sys
-def v(s): return tuple(int(x) for x in s.split('.'))
-sys.exit(0 if v(sys.argv[2]) > v(sys.argv[1]) else 1)
-PYVER
-    then
+    if ! version_is_newer "$TOOLBOX_VERSION" "$latest"; then
         msg "$(i18n toolbox_update_title)" "$(i18n update_not_newer "$tag" "$TOOLBOX_VERSION")"
         return
     fi
@@ -3157,17 +3158,72 @@ graphics_cache_menu() {
     esac
 }
 
+save_splash_setting() {
+    local tmp
+    mkdir -p "$ROOT/config" || return 1
+    tmp="$(mktemp "$ROOT/config/.$1.XXXXXX")" || return 1
+    if ! printf '%s\n' "$2" >"$tmp" || ! mv -fT "$tmp" "$ROOT/config/$1"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+
+splash_menu() {
+    local mode logo title choice path mode_label logo_label saved
+    local helper="$OVERLAY/umu-batocera/umu-splash.py"
+    title="$(i18n splash_title)"
+    while true; do
+        mode="$(cat "$ROOT/config/splash-mode" 2>/dev/null || true)"
+        case "$mode" in
+            always) mode_label="$(i18n splash_always)" ;;
+            off) mode_label="$(i18n splash_off)" ;;
+            *) mode_label="$(i18n splash_auto)" ;;
+        esac
+        logo="$(cat "$ROOT/config/splash-logo" 2>/dev/null || true)"
+        case "$logo" in
+            custom) logo_label="$(i18n splash_custom)" ;;
+            launcher) logo_label="UMU Launcher" ;;
+            *) logo_label="UMU Runner Toolbox" ;;
+        esac
+        saved="$(awk -F'=[ ]*| ' '/^runtime_space_cache_excluded_kib=[0-9]+ / {v=$2}
+            END {if (v != "") printf "%.1f", v/1024}' "$RUNNER_LOG_DIR"/runner-*.log 2>/dev/null || true)"
+        choice="$(menu_choice "$title" --description "$(i18n splash_description "$mode_label" "$logo_label" "${saved:--}")" \
+            auto "$(i18n splash_auto)" always "$(i18n splash_always)" off "$(i18n splash_off)" \
+            toolbox "$(i18n splash_default)" launcher "$(i18n splash_launcher)" \
+            custom "$(i18n splash_import)" preview "$(i18n splash_preview)" 0 "$(i18n back)")" || return
+        case "$choice" in
+            auto|always|off) save_splash_setting splash-mode "$choice" || msg "$title" "$(i18n splash_write_error)" ;;
+            toolbox|launcher) save_splash_setting splash-logo "$choice" || msg "$title" "$(i18n splash_write_error)" ;;
+            custom)
+                if command -v dialog >/dev/null 2>&1; then
+                    path="$(dialog --stdout --title "$(i18n splash_pick)" --fselect /userdata/ 20 86)" || continue
+                else
+                    path="$(input_box "$title" "$(i18n splash_pick)" "/userdata/")" || continue
+                fi
+                [ -n "$path" ] || continue
+                if python3 -I "$helper" import "$path" >>"$LOG" 2>&1; then
+                    save_splash_setting splash-logo custom || msg "$title" "$(i18n splash_write_error)"
+                else
+                    msg "$title" "$(i18n splash_invalid)"
+                fi ;;
+            preview) python3 -I "$helper" preview >>"$LOG" 2>&1 || msg "$title" "$(i18n splash_unavailable)" ;;
+            0|"") return ;;
+        esac
+    done
+}
+
 settings_menu() {
     local choice
     while true; do
         if [ "$TOOLBOX_LANGUAGE" = fr ]; then
-            choice="$(menu_choice "Paramètres" --description "Langue, affichage et comparaison des caches graphiques." "l" "Langue" "d" "Affichage" "c" "Partage des caches graphiques (test performances)" "s" "Conseil : manettes Sony (GE-Proton 11-8+)" "0" "Retour")" || return
+            choice="$(menu_choice "Paramètres" --description "Langue, affichage et comparaison des caches graphiques." "l" "Langue" "d" "Affichage" "b" "$(i18n splash_title)" "c" "Partage des caches graphiques (test performances)" "s" "Conseil : manettes Sony (GE-Proton 11-8+)" "0" "Retour")" || return
         else
-            choice="$(menu_choice "Settings" --description "Language, display and graphics cache comparison." "l" "Language" "d" "Display" "c" "Graphics cache sharing (performance test)" "s" "Sony controller advice (GE-Proton 11-8+)" "0" "Back")" || return
+            choice="$(menu_choice "Settings" --description "Language, display and graphics cache comparison." "l" "Language" "d" "Display" "b" "$(i18n splash_title)" "c" "Graphics cache sharing (performance test)" "s" "Sony controller advice (GE-Proton 11-8+)" "0" "Back")" || return
         fi
         case "$choice" in
             l) language_menu ;;
             d) display_mode_menu ;;
+            b) splash_menu ;;
             c) graphics_cache_menu ;;
             s) sony_controller_info ;;
             0|"") return ;;
@@ -3184,12 +3240,14 @@ latest_stable_toolbox_version() {
 
 version_is_newer() {
     python3 - "$1" "$2" <<'PYVER'
+import re
 import sys
 def v(s):
-    try:
-        return tuple(int(x) for x in s.split('.'))
-    except ValueError:
+    match = re.fullmatch(r'(\d+(?:\.\d+){2})(?:-test(\d+))?', s)
+    if not match:
         return ()
+    # A stable release supersedes its own test builds.
+    return tuple(map(int, match[1].split('.'))) + (match[2] is None, int(match[2] or 0))
 cur, new = v(sys.argv[1]), v(sys.argv[2])
 sys.exit(0 if cur and new and new > cur else 1)
 PYVER
