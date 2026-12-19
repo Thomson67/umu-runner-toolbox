@@ -12,6 +12,7 @@ Install a runner, play and maintain your setup. The same guide is available offl
 - [Controllers, display and graphics caches](#controllers)
 - [Loading screen and per-game caches](#loading)
 - [Saves and working copies: what does UMU keep?](#saves)
+- [Direct saves and per-folder locking](#directsave)
 - [Direct mode: an option for particular games](#direct)
 - [Maintenance: check, repair and clean](#maintenance)
 - [Updates, export and sharing](#sharing)
@@ -272,6 +273,27 @@ Hotkey + Start can interrupt processes before cleanup. Integration coordinates
 normal native shutdown, but forced termination can still leave recovery data.
 For validation, save, quit normally when possible and check after relaunch.
 Working copies do not replace personal backups of games and saves.
+
+<a id="directsave"></a>
+
+## Direct saves and per-folder locking
+
+Close the game and back up your saves before the first test. In the `.wine` or `.wsquashfs` game's `autorun.cmd`, specify the folder the game uses. Example for AppData
+
+```ini
+SAVEDIR=drive_c/users/steamuser/AppData/Local/AmericasLauncher/shared-saves
+ENV=UMU_DIRECT_SAVE=1
+```
+
+Keep one `SAVEDIR=` line and one `ENV=` line. Append `UMU_DIRECT_SAVE=1` to any existing variables with a space. Match the profile name and path case. The directory must exist and be writable at launch. It can be a real directory or a Batocera symlink pointing below `/userdata/saves/windows/`.
+
+Select a subdirectory of the game, Documents, My Documents, Saved Games, AppData (Local, LocalLow or Roaming) or an application's ProgramData folder. Avoid redirected parents and nested mounts. Game writes and deletions take effect immediately. UMU excludes the folder from both copy directions and creates no rollback snapshot.
+
+The rest of the prefix still follows the usual process. `CACHEDIR=` remains independent. If you also enable `UMU_DIRECT_GAME=1`, it controls the game path and direct saves take precedence over the compatibility copy described in the next chapter.
+
+For multiple PCs, enable this option on every machine. Verify that both see the same writable NFS directory with remote locking. UMU does not mount the NAS. A second launch using that directory is refused. The hidden file `.umu-direct-save.lock` stays in place. The lock is released when the processes close. Keep this file. Programs that ignore the lock can still write.
+
+If locking or mounting fails, the game will not start. Check `runner-*.log` for `direct_save_bound=`, `direct_save_busy=1` or `direct_save_refused=`. After a forced stop, restart with the same configuration to recover any interrupted game-side link. Exit normally before removing `UMU_DIRECT_SAVE=1`.
 
 <a id="direct"></a>
 

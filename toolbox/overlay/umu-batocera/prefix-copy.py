@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize a split prefix, then expose its opted-in caches only to the game."""
+"""Materialize a split prefix, then expose its opted-in caches and saves only to the game."""
 import json
 import os
 from pathlib import Path
@@ -64,7 +64,7 @@ def plain_dir(path):
         raise ValueError(f'missing or redirected directory: {path}')
 
 
-def discover(source, game, backup='', artitux=False, compressed=False):
+def discover(source, game, backup='', artitux=False, compressed=False, direct=False):
     config = source / 'autorun.cmd'
     if config.is_symlink() or not config.is_file() or config.stat().st_size > 1024 * 1024:
         return []
@@ -83,6 +83,10 @@ def discover(source, game, backup='', artitux=False, compressed=False):
                     continue
                 if item[:3].lower() == 'c:/':
                     item = 'drive_c/' + item[3:]
+                original = Path(item)
+                if (original.parts[:2] == ('drive_c', game) and '..' not in original.parts
+                        and not direct and os.path.lexists(str(source / original) + '.umu-bind-link')):
+                    raise ValueError('interrupted game-side save bind: resume with UMU_DIRECT_SAVE=1')
                 rel = Path(item.casefold())
                 if rel.parts[:1] != ('drive_c',):
                     rel = Path('drive_c') / rel
@@ -95,7 +99,7 @@ def discover(source, game, backup='', artitux=False, compressed=False):
                     saves.append(Path('drive_c'))
     if not requests:
         return []
-    if len(requests) > 128 or (artitux and compressed and saves):
+    if len(requests) > 128 or (artitux and compressed and saves and not direct):
         # The Artitux supervisor can select a separate persistent private prefix.
         log('cachedir_fallback=private-prefix-or-too-many-entries')
         return []
@@ -157,17 +161,55 @@ def directory_fd(path):
         os.close(fd)
 
 
-def bind(libc, src, dst):
+def bind(libc, src, dst, save=None):
     import ctypes
     with directory_fd(src) as origin, directory_fd(dst) as target:
-        if os.listdir(target):
+        if save:
+            save['check_lock'](save['FD'], origin)
+        if not (save and os.path.samestat(os.fstat(origin), os.fstat(target))) and os.listdir(target):
             raise ValueError(f'nonempty mount target: {dst}')
         if libc.mount(f'/proc/self/fd/{origin}'.encode(), f'/proc/self/fd/{target}'.encode(),
                       None, 4096, None):  # MS_BIND
             raise OSError(ctypes.get_errno(), f'bind {src} -> {dst}')
         if not os.path.samestat(os.fstat(origin), dst.stat()):
             raise ValueError(f'mount verification failed: {dst}')
-    log(f'cache_session_bind={dst} source={src}')
+        if save:
+            # Pin the lock entry in each game view. Folder cleanups by the
+            # application must not unlink the inode held by another client.
+            # Reopen in this namespace: fd 9 references the parent's mount.
+            with directory_fd(dst) as root:
+                pin = os.open(save['LOCK'], os.O_PATH | os.O_NOFOLLOW, dir_fd=root)
+                try:
+                    if not os.path.samestat(os.fstat(save['FD']), os.fstat(pin)):
+                        raise ValueError('replaced direct save lock')
+                    lockfile = f'/proc/self/fd/{pin}'.encode()
+                    if libc.mount(lockfile, lockfile, None, 4096, None):
+                        raise OSError(ctypes.get_errno(), 'protect direct save lock')
+                finally:
+                    os.close(pin)
+    log(f'{"save" if save else "cache"}_session_bind={dst} source={src}')
+
+
+def direct_api():
+    return runpy.run_path(str(HERE / 'direct-save.py'))
+
+
+def run_guarded(libc, command):
+    # Keep both locks while UMU waits for Wine, including orphaned children.
+    import ctypes
+    import signal
+    if libc.prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), 'cannot supervise direct save session')
+    child = subprocess.Popen(command, close_fds=False)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, lambda number, frame: child.send_signal(number))
+    result = child.wait()
+    while True:
+        try:
+            os.wait()
+        except ChildProcessError:
+            break
+    sys.exit(result if result >= 0 else 128 - result)
 
 
 def launch(source, runtime, pfx, plan, artitux, game, game_source, view, cwd, *command):
@@ -178,7 +220,12 @@ def launch(source, runtime, pfx, plan, artitux, game, game_source, view, cwd, *c
     # Artitux validates an unmounted seed and recursively binds only the adapter.
     targets = [pfx] if artitux == '1' else [runtime, pfx]
     mounts = {root: mounted_below(root) for root in [source, *targets]}
-    for item in json.loads(plan):
+    plan = json.loads(plan)
+    save = plan.get('save') if isinstance(plan, dict) else None
+    if save:
+        api = direct_api()
+        api['verify'](source, Path(game_source).name, save)
+    for item in plan['caches'] if save else plan:
         rel = cache_name(item)
         if any(overlaps(rel, m) for values in mounts.values() for m in values):
             raise ValueError(f'unexpected mount at {rel}')
@@ -194,8 +241,36 @@ def launch(source, runtime, pfx, plan, artitux, game, game_source, view, cwd, *c
         if game in ('.', '..') or '/' in game:
             raise ValueError('unsafe game directory')
         bind(libc, Path(view), pfx / 'drive_c' / game)
+    if save:
+        rel = Path(save['rel'])
+        dest = api['target'](source, save)
+        if save['game']:
+            api['game_link'](source, save)
+            suffix = Path(*rel.parts[2:])
+            locations = [Path(game_source) / suffix]
+            if view != game_source:
+                locations.append(Path(view) / suffix)
+            if game:
+                locations.append(pfx / rel)
+        else:
+            if any(overlaps(rel, m) for root in targets for m in mounts[root]):
+                raise ValueError(f'unexpected save mount at {rel}')
+            locations = [root / rel for root in targets]
+        # Also protect the lock when another native link reaches the hub.
+        if save['link']:
+            locations.append(dest)
+        for location in locations:
+            bind(libc, dest, location, api)
+        if artitux == '1':
+            account = pwd.getpwnam('nobody')
+            for perm in ('-w', '-x'):
+                subprocess.run(['test', perm, str(dest)], user=account.pw_uid,
+                               group=account.pw_gid, extra_groups=[], check=True)
+        log(f'direct_save_bound={rel} source={dest}')
     os.chdir(cwd)
     os.environ['PWD'] = os.getcwd()
+    if save:
+        run_guarded(libc, command)
     os.execvp(command[0], command)
 
 
@@ -275,21 +350,22 @@ def size_kib(paths):
     return int(data.splitlines()[-1].split(None, 1)[0])
 
 
-def copy_prefix(source, runtime, game, backup, caches, send):
+def copy_prefix(source, runtime, game, backup, caches, send, save=None):
     plain_dir(source / 'drive_c')
     plain_dir(runtime / 'drive_c')
-    dirs, groups = batches(source, game, backup, caches)
+    skipped = caches + ([Path(save['rel'])] if save and not save['game'] else [])
+    dirs, groups = batches(source, game, backup, skipped)
     saved = size_kib([source / rel for rel in caches])
     # Measure each partition once. There is no recursive polling of the prefix.
     work = [(rel, files, size_kib(files)) for rel, files in groups]
     total = sum(size for _, _, size in work)
-    needed = total + 4 * (len(dirs) + len(caches))
+    needed = total + 4 * (len(dirs) + len(skipped))
     available = shutil.disk_usage(runtime).free // 1024
     log(f'runtime_space_cache_excluded_kib={saved} ({saved / 1024:.1f} MiB)')
     log(f'runtime_space_needed_kib={needed} available_kib={available} reserve_kib={RESERVE_KIB}')
     if not work or available < needed + RESERVE_KIB:
         raise ValueError('insufficient free space or empty prefix')
-    for rel in dirs[1:] + caches:
+    for rel in dirs[1:] + skipped:
         (runtime / rel).mkdir(exist_ok=(rel == Path('drive_c')))
     done = 0
     send(0)
@@ -322,7 +398,7 @@ def copy_prefix(source, runtime, game, backup, caches, send):
     send(100)
 
 
-def prepare(source, runtime, pid, backup, artitux, reuse):
+def prepare(source, runtime, pid, backup, artitux, reuse, locked=''):
     source, runtime = Path(source), Path(runtime)
     api = runpy.run_path(str(HERE / 'runtime-prefix.py'))
     store = api['PrefixStore']()
@@ -332,10 +408,21 @@ def prepare(source, runtime, pid, backup, artitux, reuse):
             or data['phase'] != ('running' if reuse == '1' else 'preparing')):
         raise ValueError('session owner or phase changed')
     game = data['game_dir']
+    save = json.loads(locked) if locked else None
+    if locked:
+        if not isinstance(save, dict) or not save:
+            raise ValueError('missing direct save plan')
+        direct_api()['verify'](source, game, save)
     with ExitStack() as stack:
         send = stack.enter_context(progress()) if reuse != '1' else None
-        caches = discover(source, game, backup, artitux == '1', source != Path(data['source']))
-        if caches:
+        caches = discover(source, game, backup, artitux == '1', source != Path(data['source']),
+                          direct=bool(save))
+        if save:
+            private_namespace()  # A requested direct save must never silently become a copy.
+            folded = Path(save['rel'].casefold())
+            if any(overlaps(folded, Path(str(cache).casefold())) for cache in caches):
+                raise ValueError('cache overlaps direct save')
+        elif caches:
             try:
                 private_namespace()  # Probe before excluding a single byte.
             except (OSError, ImportError, AttributeError) as error:
@@ -346,7 +433,9 @@ def prepare(source, runtime, pid, backup, artitux, reuse):
         if reuse == '1':
             if data.get('cache_dirs', []) != paths:
                 raise ValueError('cache plan changed during recovery')
-            if paths:
+            if data.get('save_bind') != save:
+                raise ValueError('direct save plan changed during recovery')
+            if paths or save:
                 # An interrupted private C: bind leaves only its empty placeholder.
                 stale = runtime / 'drive_c' / game
                 if stale.exists():
@@ -354,9 +443,12 @@ def prepare(source, runtime, pid, backup, artitux, reuse):
                     stale.rmdir()
         else:
             data['cache_dirs'] = paths
+            if save:
+                data['save_bind'] = save
             store.write(runtime, data)
-            copy_prefix(source, runtime, game, backup, caches, send)
-    print(json.dumps(paths, separators=(',', ':')), flush=True)
+            copy_prefix(source, runtime, game, backup, caches, send, save)
+    plan = dict(caches=paths, save=save) if save else paths
+    print(json.dumps(plan, separators=(',', ':')), flush=True)
 
 
 if __name__ == '__main__':

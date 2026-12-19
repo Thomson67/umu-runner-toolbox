@@ -8,15 +8,17 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **[Stable release v0.13.22](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.13.22)** · Runner integration **3.10.22** · [Installation](#installation)
 
-## Test build v0.14.0-test1 · integration 3.11.0-test1
+## Test build v0.14.0-test2 · integration 3.11.0-test2
 
 [Guide français](docs/README_FR.md#loading) · [English guide](docs/GUIDE_EN.md#loading)
+
+Add `UMU_DIRECT_SAVE=1` to the game's single `ENV=` line and specify one existing `SAVEDIR=`. The game writes directly to the save folder, including AppData. The launcher takes an exclusive lock in that folder before copying the rest of the prefix. On shared storage, enable this on every client and verify that NFS forwards locks. See the [French setup guide](docs/README_FR.md#directsave) or [English setup guide](docs/GUIDE_EN.md#directsave).
 
 For split Wine prefixes, the new optional `CACHEDIR=` line in `autorun.cmd` keeps selected existing cache directories in place. The game writes directly to the original directories. Both copy directions exclude these paths. All cache mounts live in a private mount namespace. If preflight cannot establish isolation, the full prefix is copied. A later bind failure stops launch. Resuming an interrupted runtime requires the same cache selection.
 
 Use **Settings → UMU loading screen** to preview or disable the optional progress display, choose a logo and see the estimated space saved. Automatic mode opens after two seconds. The helper uses Pygame and accepts PNG artwork. No game-specific menu, marker files or background processes are required.
 
-For local verification, run `python3 -m unittest discover -s tests -v`. On Linux with user namespaces and OverlayFS, `bash tests/check-cache-mounts.sh` exercises real directory mounts, SIGKILL recovery, direct mode and a merged overlay with a simulated game.
+For local verification, run `python3 -m unittest discover -s tests -v`. On Linux with user namespaces and OverlayFS, `bash tests/check-cache-mounts.sh` exercises real directory mounts, competing launches, immediate save writes, SIGKILL recovery, direct mode and a merged overlay with a simulated game.
 
 ## Changes in v0.13.22
 
@@ -295,7 +297,7 @@ This project is distributed under the **GNU General Public License v3.0 (GPL-3.0
 
 ## Per-game compatibility: direct mode
 
-Add `UMU_DIRECT_GAME=1` to the single `ENV=` line in `autorun.cmd` for games rejecting redirected paths or save symlinks. Other games retain their launch mode. Integration 3.10.5 preserves Steam Runtime and runner protection. `SAVEDIR` saves inside the game directory are copied into a real directory at launch, synchronized on exit, then the Batocera link is restored. One recovery snapshot is retained inside the game's save directory as `.umu-direct-previous` and excluded from subsequent copies. Close the game normally; forced termination may require recovery. Copies need free space and time proportional to save size.
+With `UMU_DIRECT_SAVE` disabled, the following compatibility behavior applies. Add `UMU_DIRECT_GAME=1` to the single `ENV=` line in `autorun.cmd` for games rejecting redirected paths or save symlinks. Other games retain their launch mode. Integration 3.10.5 preserves Steam Runtime and runner protection. `SAVEDIR` saves inside the game directory are copied into a real directory at launch, synchronized on exit, then the Batocera link is restored. One recovery snapshot is retained inside the game's save directory as `.umu-direct-previous` and excluded from subsequent copies. Close the game normally; forced termination may require recovery. Copies need free space and time proportional to save size.
 
 ### Stable game paths on C:
 

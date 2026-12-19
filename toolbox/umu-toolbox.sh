@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.14.0-test1"
-INTEGRATION_VERSION="3.11.0-test1"
+TOOLBOX_VERSION="0.14.0-test2"
+INTEGRATION_VERSION="3.11.0-test2"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"
@@ -312,6 +312,7 @@ manifest_files() {
         umu-batocera/prefix-isolation.py \
         umu-batocera/runtime-prefix.py \
         umu-batocera/prefix-copy.py \
+        umu-batocera/direct-save.py \
         umu-batocera/umu-splash.py \
         umu-batocera/umu-gameid-resolver.py \
         umu-batocera/data/umu-database.csv \
@@ -1912,6 +1913,7 @@ upgrade_integration() {
            ! cp -a "$OVERLAY/umu-batocera/prefix-isolation.py" "$tmpstage/umu-batocera/prefix-isolation.py" ||
            ! cp -a "$OVERLAY/umu-batocera/runtime-prefix.py" "$tmpstage/umu-batocera/runtime-prefix.py" ||
            ! cp -a "$OVERLAY/umu-batocera/prefix-copy.py" "$tmpstage/umu-batocera/prefix-copy.py" ||
+           ! cp -a "$OVERLAY/umu-batocera/direct-save.py" "$tmpstage/umu-batocera/direct-save.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-splash.py" "$tmpstage/umu-batocera/umu-splash.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-root-runner.py" "$tmpstage/umu-batocera/umu-root-runner.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-gameid-resolver.py" "$tmpstage/umu-batocera/umu-gameid-resolver.py" ||
@@ -1925,6 +1927,7 @@ upgrade_integration() {
            ! mv -fT "$tmpstage/umu-batocera/prefix-isolation.py" "$base/umu-batocera/prefix-isolation.py" ||
            ! mv -fT "$tmpstage/umu-batocera/runtime-prefix.py" "$base/umu-batocera/runtime-prefix.py" ||
            ! mv -fT "$tmpstage/umu-batocera/prefix-copy.py" "$base/umu-batocera/prefix-copy.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/direct-save.py" "$base/umu-batocera/direct-save.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-splash.py" "$base/umu-batocera/umu-splash.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-root-runner.py" "$base/umu-batocera/umu-root-runner.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-gameid-resolver.py" "$base/umu-batocera/umu-gameid-resolver.py" ||

@@ -129,7 +129,7 @@ unprotect_umu_runners() {
     UMU_PROTECTED_MOUNTS=()
 }
 
-log "===== Batocera UMU runner v3.11.0-test1 ====="
+log "===== Batocera UMU runner v3.11.0-test2 ====="
 log "date=$(date -Is 2>/dev/null || date)"
 log "uid=$(id)"
 log "runner=$RUNNER_DIR"
@@ -302,6 +302,9 @@ if [ -z "$exe" ]; then
     exit "$maintenance_rc"
 fi
 
+UMU_DIRECT_SAVE_ENABLED=0
+[ "${UMU_DIRECT_SAVE:-0}" != 1 ] || UMU_DIRECT_SAVE_ENABLED=1
+log "umu_direct_save=$UMU_DIRECT_SAVE_ENABLED"
 artitux_enabled="${UMU_ARTITUX:-${ARTITUX:-0}}"
 artitux_library="${UMU_ARTITUX_LIBRARY:-Artitux.so}"
 if [ "${UMU_LINUWUX:-0}" = 1 ]; then
@@ -326,6 +329,22 @@ case "$exe" in
     *)  EXE_ABS="$PWD/$exe" ;;
 esac
 EXE_ABS="$(readlink -f "$EXE_ABS" 2>/dev/null || printf '%s' "$EXE_ABS")"
+
+# Lock before creating adapters, editing game links or materializing a prefix.
+# Re-exec with the same PID and an inherited open file description on fd 9.
+SAVE_HELPER="$RUNNER_DIR/umu-batocera/direct-save.py"
+LOCKED_SAVE=""
+SAVE_RESTORE=0
+if [ "$UMU_DIRECT_SAVE_ENABLED" = 1 ]; then
+    if [ -z "${_UMU_LOCKED_SAVE:-}" ]; then
+        runner_manifest_ok "$RUNNER_DIR" || { log "ERROR: runner integrity check failed"; exit 90; }
+        # The first pass already consumed this setting. Preserve it on re-entry.
+        export UMU_DIRECT_GAME="$UMU_DIRECT_GAME_ENABLED"
+        exec python3 -I "$SAVE_HELPER" "$ORIGINAL_WINEPREFIX" "$EXE_ABS" "$0" "$@" 7>&2 2>>"$LOG"
+    fi
+    LOCKED_SAVE="$_UMU_LOCKED_SAVE"
+fi
+unset UMU_DIRECT_SAVE _UMU_LOCKED_SAVE
 
 # v3.6: Batocera already builds the correct writable overlay for compressed
 # .wsquashfs games under /run/wine.  Do not replace that overlay with a raw
@@ -638,9 +657,19 @@ cleanup_c_game_path() {
     return 0
 }
 
+restore_bound_save() {
+    [ "${SAVE_RESTORE:-0}" = 1 ] || return 0
+    python3 -I "$SAVE_HELPER" restore "${ALIAS_MOUNT:-$ORIGINAL_PREFIX_CANON}" "$GAME_DIR" "$LOCKED_SAVE" >>"$LOG" 2>&1 || return 1
+    SAVE_RESTORE=0
+}
+
 cleanup_runtime_mounts() {
     # Never keep a runtime bind busy because this wrapper shell is still cwd inside it.
     cd /userdata 2>>"$LOG" || cd / 2>>"$LOG" || true
+    if ! restore_bound_save; then
+        RUNTIME_SAFE_TO_REMOVE=0
+        RUNTIME_RECOVERY_REASON="direct-save-bind-failed"
+    fi
     if ! restore_direct_save_link; then
         RUNTIME_SAFE_TO_REMOVE=0
         RUNTIME_RECOVERY_REASON="direct-save-sync-failed"
@@ -715,7 +744,7 @@ prepare_materialized_prefix() {
     python3 "$RUNTIME_HELPER" begin "$MATERIALIZED_PREFIX" \
         --source "$ORIGINAL_PREFIX_CANON" --game-dir "$GAME_DIR" --pid "$$" \
         --runner "${RUNNER_DIR##*/}" --log "$LOG" --runner-root "$RUNNER_DIR" \
-        --mode "$UMU_DIRECT_GAME_ENABLED" --lowerdir "${OVERLAY_LOWERDIR:-}" \
+        --mode "$UMU_DIRECT_GAME_ENABLED${LOCKED_SAVE:+-save}" --lowerdir "${OVERLAY_LOWERDIR:-}" \
         --source-view "${ALIAS_MOUNT:-$ORIGINAL_PREFIX_CANON}" >>"$LOG" 2>&1
     begin_rc=$?
     case "$begin_rc" in
@@ -734,7 +763,7 @@ copy_materialized_prefix() {
     log "runtime_copy_begin=$(date -Is 2>/dev/null || date)"
     CACHE_PLAN="$(python3 -I "$COPY_HELPER" prepare "${ALIAS_MOUNT:-$ORIGINAL_PREFIX_CANON}" \
         "$MATERIALIZED_PREFIX" "$$" "${UWT_GAME_BACKUP_NAME:-}" "$artitux_enabled" \
-        "$RUNTIME_REUSED" 2>>"$LOG")" || return 1
+        "$RUNTIME_REUSED" "${LOCKED_SAVE:-}" 2>>"$LOG")" || return 1
     [ -n "$CACHE_PLAN" ] || return 1
     log "runtime_cache_plan=$CACHE_PLAN"
     log "runtime_copy_end=$(date -Is 2>/dev/null || date)"
@@ -1139,7 +1168,9 @@ import uuid
 
 source, target = map(Path, sys.argv[1:3])
 game, backup = sys.argv[3:5]
-caches = {Path(p) for p in json.loads(sys.argv[5])}
+plan = json.loads(sys.argv[5])
+save = plan.get('save') if isinstance(plan, dict) else None
+caches = {Path(p) for p in (plan['caches'] if save else plan)}
 # Validate both chains BEFORE the first write. A missing, replaced or
 # redirected ancestor must never let a recursive removal bypass exclusions.
 for cache in caches:
@@ -1151,6 +1182,17 @@ for cache in caches:
             raise ValueError(f'changed cache parent: {folder}')
     if any((source / cache).iterdir()):
         raise ValueError(f'unexpected data in cache placeholder: {cache}')
+if save and not save['game']:
+    rel = Path(save['rel'])
+    original, placeholder = target / rel, source / rel
+    if (rel.parts[:1] != ('drive_c',) or '..' in rel.parts or len(rel.parts) < 4
+            or original.parent.resolve(strict=True) != original.parent
+            or original.is_symlink() != save['link']
+            or original.resolve(strict=True) != (Path(save['dest']) if save['link'] else original)
+            or not original.is_dir() or placeholder.resolve(strict=True) != placeholder
+            or not placeholder.is_dir() or any(placeholder.iterdir())):
+        raise ValueError(f'changed direct save path: {rel}')
+    caches.add(rel)
 reserved = '.umu-prefix-sync-'
 unchanged = 0
 unchanged_bytes = 0
@@ -1256,7 +1298,7 @@ PREFIX_RETURN_SYNC
     if [ "${RUNTIME_TRACKED:-0}" -eq 1 ]; then
         python3 "$RUNTIME_HELPER" checkpoint "$MATERIALIZED_PREFIX" --pid "$$" \
             --source "$ORIGINAL_PREFIX_CANON" --runner-root "$RUNNER_DIR" \
-            --mode "$UMU_DIRECT_GAME_ENABLED" --lowerdir "${OVERLAY_LOWERDIR:-}" \
+            --mode "$UMU_DIRECT_GAME_ENABLED${LOCKED_SAVE:+-save}" --lowerdir "${OVERLAY_LOWERDIR:-}" \
             --source-view "$target" >>"$LOG" 2>&1 || return 13
     fi
     log "wine_persistence_result=success"
@@ -1651,7 +1693,10 @@ if [ ! -s "$RUNNER_DIR/proton" ]; then
     exit 127
 fi
 
-if [ "$artitux_enabled" != 1 ] && ! prepare_direct_save_copy; then
+if [ "$UMU_DIRECT_SAVE_ENABLED" = 1 ]; then
+    [ "$CACHE_PLAN" != '[]' ] && [ -n "$MATERIALIZED_PREFIX" ] || { log "ERROR: no direct save plan"; exit 95; }
+    SAVE_RESTORE=1
+elif [ "$artitux_enabled" != 1 ] && ! prepare_direct_save_copy; then
     log "ERROR: direct save compatibility failed; launch refused"
     exit 95
 fi
@@ -1705,6 +1750,7 @@ fi
 if [ "$COMPRESSED_OVERLAY" -eq 1 ] || [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ]; then
     cd /userdata 2>>"$LOG" || cd / 2>>"$LOG" || true
 fi
+restore_bound_save || { log "ERROR: direct save verification failed, preserving runtime"; exit 95; }
 cleanup_c_game_path || log "WARNING: C game cleanup incomplete before persistence"
 
 if [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ] || [ "$COMPRESSED_OVERLAY" -eq 1 ]; then

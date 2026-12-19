@@ -217,7 +217,8 @@ class SplashTests(unittest.TestCase):
     def test_stable_release_supersedes_test_build(self):
         manager = (ROOT / 'toolbox/umu-toolbox.sh').read_text()
         block = manager[manager.index('version_is_newer() {'):manager.index('startup_update_check() {')]
-        for old, new, code in [('0.14.0-test1','0.14.0',0), ('0.14.0-test1','0.13.22',1),
+        for old, new, code in [('0.14.0-test1','0.14.0-test2',0),
+                               ('0.14.0-test2','0.14.0',0), ('0.14.0-test2','0.13.22',1),
                                ('0.14.0','0.14.0-test1',1), ('0.13.22','0.14.0',0)]:
             proc = subprocess.run(['bash','-c',block + 'version_is_newer "$1" "$2"', '_', old, new])
             self.assertEqual(proc.returncode, code)

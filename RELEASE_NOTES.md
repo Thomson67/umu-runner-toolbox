@@ -1,7 +1,8 @@
-# UMU Runner Toolbox v0.14.0-test1
+# UMU Runner Toolbox v0.14.0-test2
 
 ## Français
 
+- Avec `UMU_DIRECT_SAVE=1`, le jeu écrit directement dans le dossier `SAVEDIR`, y compris sous AppData. Un verrou exclusif par dossier empêche deux sessions équipées de cette option de jouer sur les mêmes sauvegardes. Pour le NFS, vérifiez le verrouillage distant sur chaque PC. [Guide](docs/README_FR.md#directsave)
 - Activez `CACHEDIR=` par jeu pour accéder directement aux caches existants. La copie et la synchronisation retour les excluent. Les montages sont privés à la session.
 - Dans **Paramètres → Écran de chargement UMU**, affichez la progression automatiquement après deux secondes, à chaque préparation, ou désactivez-la. Deux logos et un import PNG avec aperçu sont disponibles.
 - Le menu indique l’espace de travail économisé à la dernière copie. Les journaux détaillent les exclusions et les refus.
@@ -9,6 +10,7 @@
 
 ## English
 
+- With `UMU_DIRECT_SAVE=1`, the game writes directly to `SAVEDIR`, including AppData. An exclusive per-directory lock prevents two opted-in sessions from using the same saves simultaneously. On NFS, verify remote locking on each PC. [Guide](docs/GUIDE_EN.md#directsave)
 - Use `CACHEDIR=` per game to access existing caches directly. Both copy directions exclude those folders. Cache mounts stay private to the game session.
 - **Settings → UMU loading screen** offers automatic display after two seconds, always and disabled modes. Choose either bundled logo or import a PNG and preview the result.
 - The menu estimates temporary space saved on the last copy. Logs identify selected and rejected paths.

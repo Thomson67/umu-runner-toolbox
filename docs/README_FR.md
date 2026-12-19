@@ -12,6 +12,7 @@ Un parcours simple pour installer un runner, jouer et entretenir son installatio
 - [Manettes, affichage et caches graphiques](#controllers)
 - [Écran de chargement et caches par jeu](#loading)
 - [Sauvegardes et copies de travail : que conserve UMU ?](#saves)
+- [Sauvegardes directes et verrouillage par dossier](#directsave)
 - [Mode direct : pour certains jeux particuliers](#direct)
 - [Maintenance : vérifier, réparer, nettoyer](#maintenance)
 - [Mises à jour, export et partage](#sharing)
@@ -326,6 +327,27 @@ un arrêt forcé peut malgré tout laisser une récupération. Pour vérifier un
 sauvegardez, quittez normalement si possible, puis contrôlez après relancement.
 
 Ces copies ne remplacent pas une sauvegarde personnelle de vos jeux et données.
+
+<a id="directsave"></a>
+
+## Sauvegardes directes et verrouillage par dossier
+
+Fermez le jeu et faites une sauvegarde avant le premier essai. Dans `autorun.cmd` du jeu `.wine` ou `.wsquashfs`, indiquez le dossier utilisé par le jeu. Exemple pour un dossier sous AppData
+
+```ini
+SAVEDIR=drive_c/users/steamuser/AppData/Local/AmericasLauncher/shared-saves
+ENV=UMU_DIRECT_SAVE=1
+```
+
+Gardez une seule ligne `SAVEDIR=` et une seule ligne `ENV=`. Si elle existe, ajoutez `UMU_DIRECT_SAVE=1` aux variables, séparées par un espace. Respectez le nom du profil et les majuscules. Le dossier doit exister au lancement et être accessible en écriture. Vous pouvez utiliser un vrai dossier ou le lien Batocera qui pointe sous `/userdata/saves/windows/`.
+
+Choisissez un sous-dossier du jeu, de Documents, My Documents, Saved Games, AppData (Local, LocalLow ou Roaming) ou d’une application dans ProgramData. Évitez les parents redirigés et les montages imbriqués. Le jeu écrit et supprime immédiatement dans ce dossier. UMU l’exclut des deux sens de copie et ne crée aucune génération de secours.
+
+Le reste du préfixe conserve son fonctionnement habituel. `CACHEDIR=` reste indépendant. Si vous ajoutez `UMU_DIRECT_GAME=1`, il agit sur le chemin du jeu et la sauvegarde directe prend la priorité sur la copie de compatibilité décrite au chapitre suivant.
+
+Sur plusieurs PC, activez cette option sur chacun et vérifiez que le dossier réel est le même partage NFS en lecture-écriture avec verrouillage distant. UMU ne monte pas le NAS. Un second lancement utilisant ce même dossier est refusé. Le fichier caché `.umu-direct-save.lock` reste en place. Le verrou est libéré à la fermeture des processus. Ne supprimez pas ce fichier. Les programmes qui ignorent le verrou peuvent toujours écrire.
+
+Si le verrou ou le montage est indisponible, le jeu ne démarre pas. Dans `runner-*.log`, cherchez `direct_save_bound=`, `direct_save_busy=1` ou `direct_save_refused=`. Après un arrêt forcé, relancez avec la même configuration pour récupérer un éventuel lien du dossier du jeu. Quittez normalement avant de retirer `UMU_DIRECT_SAVE=1`.
 
 <a id="direct"></a>
 

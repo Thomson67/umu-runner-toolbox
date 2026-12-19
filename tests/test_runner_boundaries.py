@@ -134,7 +134,7 @@ class RunnerBoundaries(unittest.TestCase):
         shutil.copytree(TOOL / 'overlay', runner)
         helper = runner / 'umu-batocera/prefix-isolation.py'
         helper.write_bytes(b'old helper')
-        for extra in ('umu-splash.py', 'prefix-copy.py'):
+        for extra in ('umu-splash.py', 'prefix-copy.py', 'direct-save.py'):
             (runner/'umu-batocera'/extra).unlink()
         (dest / 'config/splash-logo.png').write_bytes(b'custom')
         (dest / 'config/splash-mode').write_text('always')
@@ -169,7 +169,7 @@ class RunnerBoundaries(unittest.TestCase):
         self.assertEqual(config.read_text(), 'fr')
         self.assertEqual((dest / 'config/splash-logo.png').read_bytes(), b'custom')
         self.assertEqual((dest / 'config/splash-mode').read_text(), 'always')
-        for extra in ('umu-splash.py', 'prefix-copy.py'):
+        for extra in ('umu-splash.py', 'prefix-copy.py', 'direct-save.py'):
             self.assertEqual((runner/'umu-batocera'/extra).read_bytes(),
                              (TOOL/'overlay/umu-batocera'/extra).read_bytes())
             self.assertIn('  umu-batocera/' + extra, manifest.read_text())
