@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.14.0-test2"
-INTEGRATION_VERSION="3.11.0-test2"
+TOOLBOX_VERSION="0.14.0"
+INTEGRATION_VERSION="3.11.0"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"

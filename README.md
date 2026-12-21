@@ -6,9 +6,9 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
 
-**[Stable release v0.13.22](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.13.22)** · Runner integration **3.10.22** · [Installation](#installation)
+**[Stable release v0.14.0](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.0)** · Runner integration **3.11.0** · [Installation](#installation)
 
-## Test build v0.14.0-test2 · integration 3.11.0-test2
+## Changes in v0.14.0
 
 [Guide français](docs/README_FR.md#loading) · [English guide](docs/GUIDE_EN.md#loading)
 
