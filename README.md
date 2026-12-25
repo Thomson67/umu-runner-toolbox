@@ -6,7 +6,11 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
 
-**[Stable release v0.14.0](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.0)** · Runner integration **3.11.0** · [Installation](#installation)
+**[Stable release v0.14.1](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.1)** · Runner integration **3.11.0** · [Installation](#installation)
+
+## Changes in v0.14.1
+
+Artitux and LinUwUx now recognize the official Batocera 44 Xorg image (`x86_64`, 2026/11/16 12:25, Linux 7.2.8). Update the Toolbox and keep your current runner, game archive and `autorun.cmd`. The two existing v44 modules match all required symbol versions in the official kernel. Game launch and KVM restoration on this image still need hardware testing.
 
 ## Changes in v0.14.0
 
@@ -38,7 +42,7 @@ For a `.wine` or `.wsquashfs` game, place its compatible library next to the exe
 
 The game uses the UMU runner selected in EmulationStation. `SAVEDIR` is optional. For an Artitux game that needs VBS 2.0, add `ARTITUX_VBS20=1` on the same line.
 
-**Hardware and risks.** The modules require an AMD CPU with SVM enabled and x86-64-v3 support. Batocera 44 (7.2.8) and the 43.1 Xorg build dated 2026/05/29 04:36 (6.18.16) have been tested on hardware. For this Xorg build, the Toolbox verifies the kernel image hash and checks CPU support through glibc before loading the 43.1 modules. The official 43.1 x86-64-v3 image still needs a hardware test. An incompatible build or CPU triggers a message at launch.
+**Hardware and risks.** The modules require an AMD CPU with SVM enabled and x86-64-v3 support. On the supported Xorg images, the Toolbox also verifies the SHA-256 hash of `/boot/boot/linux` and checks CPU support through glibc. A failed check stops the session before the modules load. Hardware tests have confirmed game launches on Batocera 44 x86-64-v3 and 43.1 Xorg. The 44 Xorg and 43.1 x86-64-v3 images still need hardware tests.
 
 Only an opted-in session loads the external kernel modules. The supervisor temporarily releases AMD KVM and runs the game as `nobody`. Close running virtual machines first. Kernel modules execute with kernel privileges. A fault can freeze Batocera or interrupt pending writes. If module removal or KVM restoration fails, restart Batocera. Use game libraries from a trusted source.
 

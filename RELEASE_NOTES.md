@@ -1,25 +1,27 @@
 ## Français
 
-**UMU Runner Toolbox v0.14.0 · intégration 3.11.0**
+**UMU Runner Toolbox v0.14.1 · intégration 3.11.0**
 
-- **Sauvegardes directes.** Pour un jeu `.wine` ou `.wsquashfs` avec préfixe séparé, conservez votre ligne `SAVEDIR=` et ajoutez `UMU_DIRECT_SAVE=1` à la ligne `ENV=` de l’`autorun.cmd`. Les sauvegardes peuvent se trouver dans le dossier du jeu ou dans le profil Windows, y compris sous AppData. `UMU_DIRECT_GAME=1` reste facultatif.
-- **Verrouillage par dossier.** Une seconde session utilisant cette option ne peut pas ouvrir les mêmes sauvegardes pendant la partie. Sur un partage NFS, activez l’option sur chaque machine et vérifiez que le serveur et les clients prennent en charge le verrouillage distant.
-- **Caches par jeu.** Utilisez `CACHEDIR=` pour exclure les caches existants de la copie du préfixe et de la synchronisation au retour. Le jeu y accède directement pendant la session. Le menu indique l’espace temporaire économisé lors de la dernière copie.
-- **Écran de chargement.** Dans **Paramètres → Écran de chargement UMU**, affichez la progression estimée après deux secondes, dès le démarrage ou jamais. Prévisualisez un des deux logos fournis ou importez votre PNG.
+La Toolbox reconnaît désormais l’[image officielle Batocera 44 Xorg](https://mirrors.o2switch.fr/batocera/x86_64/stable/44/) du 16/11/2026 à 12:25 (`x86_64`, Linux 7.2.8) pour les jeux configurés avec Artitux ou LinUwUx. Cette image pouvait afficher « Aucun lot Artitux compatible avec cette machine » avant le lancement.
 
-**Avant la mise à jour**, fermez les jeux. L’installation conserve vos réglages et met à niveau les runners gérés dont l’intégrité est valide. Les sauvegardes et caches directs sont facultatifs. Sauvegardez vos données avant d’activer l’écriture directe, car les modifications et suppressions prennent effet immédiatement.
+- **Mise à jour.** Fermez les jeux UMU puis mettez à jour la Toolbox. Vous pouvez conserver votre runner, votre archive et votre fichier `autorun.cmd`.
+- **Conditions.** Processeur AMD compatible x86-64-v3 avec SVM activé. La Toolbox contrôle l’empreinte du noyau et le niveau CPU avant de charger les modules v44 existants.
+- **Validation.** Les CRC des 68 symboles requis par `artitux_kmod` et des 29 symboles requis par `cpuid_fault_emulation` correspondent au noyau officiel. Le lancement et la restauration de KVM sur cette image restent à confirmer sur machine.
 
-[Configurer les sauvegardes](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.0/docs/README_FR.md#directsave) · [Caches et écran de chargement](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.0/docs/README_FR.md#loading)
+**Précautions.** Fermez les machines virtuelles avant de jouer. Ces modes libèrent temporairement KVM et chargent des modules externes dans le noyau. Une défaillance peut bloquer Batocera ou interrompre les écritures. Si KVM ne revient pas après la fermeture du jeu, redémarrez Batocera.
+
+[Images prises en charge et résultats des essais](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.1/toolbox/artitux/README.md)
 
 ## English
 
-**UMU Runner Toolbox v0.14.0 · integration 3.11.0**
+**UMU Runner Toolbox v0.14.1 · integration 3.11.0**
 
-- **Direct saves.** For a `.wine` or `.wsquashfs` game with a split prefix, keep your existing `SAVEDIR=` entry and add `UMU_DIRECT_SAVE=1` to the `ENV=` line in `autorun.cmd`. Saves can live in the game directory or the Windows profile, including AppData. `UMU_DIRECT_GAME=1` remains optional.
-- **Per-folder locking.** A second session using this option cannot open the same saves during play. On NFS shares, enable the option on every machine and verify that the server and clients support remote locking.
-- **Per-game caches.** Use `CACHEDIR=` to exclude existing caches from prefix copying and return sync. The game accesses them directly during the session. The menu shows estimated temporary space saved on the last copy.
-- **Loading screen.** In **Settings → UMU loading screen**, show estimated progress after two seconds, always or never. Preview either bundled logo or import a PNG.
+The Toolbox now recognizes the [official Batocera 44 Xorg image](https://mirrors.o2switch.fr/batocera/x86_64/stable/44/) dated 2026/11/16 12:25 (`x86_64`, Linux 7.2.8) for games configured with Artitux or LinUwUx. The compatibility check could previously stop these games before launch.
 
-**Close games before updating.** The installer preserves your settings and upgrades managed runners that pass integrity verification. Direct saves and caches are optional. Back up your data before enabling direct writes because changes and deletions take effect immediately.
+- **Update.** Close UMU games and update the Toolbox. Keep your runner, game archive and `autorun.cmd`.
+- **Requirements.** An AMD CPU with x86-64-v3 support and SVM enabled. The Toolbox checks the kernel hash and CPU capabilities before loading the existing v44 modules.
+- **Verification.** All 68 symbol CRCs for `artitux_kmod` and all 29 for `cpuid_fault_emulation` match the official kernel. Game launch and KVM restoration on this image still need hardware testing.
 
-[Configure direct saves](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.0/docs/GUIDE_EN.md#directsave) · [Caches and loading screen](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.0/docs/GUIDE_EN.md#loading)
+**Precautions.** Close virtual machines before playing. These modes temporarily release KVM and load external kernel modules. A fault can freeze Batocera or interrupt writes. Restart Batocera if KVM fails to return after the game closes.
+
+[Supported images and test results](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.1/toolbox/artitux/README.md)

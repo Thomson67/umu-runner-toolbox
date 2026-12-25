@@ -173,10 +173,12 @@ These modes temporarily release KVM and load two external kernel modules.
 Close virtual machines first and use a game library you trust. A faulty
 module can freeze Batocera or interrupt writes. Restart Batocera if KVM
 restoration fails. The modules require an AMD CPU with x86-64-v3 support
-and SVM enabled. Hardware tests succeeded on Batocera 44 (7.2.8) and 43.1 Xorg
-dated 2026/05/29 04:36 (6.18.16). For this Xorg build the Toolbox also verifies
-the kernel image hash and checks CPU support through glibc. The official
-43.1 x86-64-v3 image still needs a hardware test.
+and SVM enabled. The Toolbox recognizes the x86_64 Xorg images dated
+2026/11/16 12:25 (44, Linux 7.2.8) and 2026/05/29 04:36 (43.1, Linux 6.18.16).
+For both images it also verifies the SHA-256 hash of /boot/boot/linux and
+checks CPU support through glibc. Hardware tests succeeded on Batocera 44
+x86-64-v3 and 43.1 Xorg. The 44 Xorg and 43.1 x86-64-v3 images still need
+hardware tests.
 
 
 

@@ -11,10 +11,14 @@ Chaque lot disponible est décrit par modules/<lot>/compat.json avec les emprein
 | Image Batocera | Noyau | Validation |
 | --- | --- | --- |
 | 44 x86-64-v3 du 16/11/2026 à 19:17 | 7.2.8 | Lancement de jeux confirmé sur machine |
+| [44 Xorg x86_64 du 16/11/2026 à 12:25](https://mirrors.o2switch.fr/batocera/x86_64/stable/44/) | 7.2.8 | Empreinte du noyau, vermagic et CRC vérifiés hors ligne. Chargement, lancement de jeu et restauration de KVM à tester sur machine. |
 | 43.1 x86-64-v3 du 28/05/2026 à 21:53 | 6.18.16 | Empreintes et vermagic vérifiés. Chargement, lancement de jeu et restauration de KVM à tester sur machine. |
 | 43.1 Xorg x86_64 du 29/05/2026 à 04:36 | 6.18.16 | Sonic Racing: CrossWorlds lancé sur machine. Le déchargement des modules et la restauration de KVM ont également été vérifiés lors de l’essai du profil. |
 
-Cette image Xorg utilise les mêmes modules que la 43.1 x86-64-v3. Les CRC des 66 symboles utilisés par `artitux_kmod` et des 29 symboles utilisés par `cpuid_fault_emulation` correspondent à ceux de son noyau. La Toolbox vérifie aussi le SHA-256 de `/boot/boot/linux` et demande à la glibc de confirmer le niveau CPU x86-64-v3. La Toolbox reconnaît cette image dès la v0.13.22, sans script supplémentaire.
+Chaque image Xorg utilise les modules de la version x86-64-v3 correspondante. Avant le chargement, la Toolbox vérifie le SHA-256 de `/boot/boot/linux` et demande à la glibc de confirmer le niveau CPU x86-64-v3. La version du noyau seule ne suffit pas.
+
+- **44 Xorg** (depuis la v0.14.1) — Les CRC des 68 symboles utilisés par `artitux_kmod` et des 29 symboles utilisés par `cpuid_fault_emulation` correspondent à ceux du noyau officiel. Le fichier `boot/linux` de l’image disque est identique à celui de `boot.tar.xz`. Son empreinte figure dans le [manifeste v44](modules/v44-7.2.8-x86-64-v3/compat.json).
+- **43.1 Xorg** (depuis la v0.13.22) — Les CRC des 66 symboles utilisés par `artitux_kmod` et des 29 symboles utilisés par `cpuid_fault_emulation` correspondent à ceux du noyau officiel.
 
 [Identifiant de l’image officielle 43.1 x86-64-v3](https://mirrors.o2switch.fr/batocera/x86-64-v3/stable/43.1/)
 

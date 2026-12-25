@@ -72,16 +72,29 @@ class SessionTest(unittest.TestCase):
                 with self.subTest(version=version, key=key), self.assertRaises(RuntimeError):
                     session.select_bundle({**host, key: [] if key=='flags' else 'unknown'}, manifests)
 
-    def test_xorg_image_checks(self):
+    def test_xorg_43_1_image_checks(self):
+        self.check_xorg_image(
+            '43.1 2026/05/29 04:36', '6.18.16',
+            'cada43ce69957ab551a171915ac023a560e521066b8711f82938f389b736ec4f')
+
+    def test_xorg_44_image_checks(self):
+        self.check_xorg_image(
+            '44 2026/11/16 12:25', '7.2.8',
+            '6ad7c82af98a5459ff972c9653ba8da95b2e4a351d05429a13489913b00109ff')
+
+    def check_xorg_image(self, version, release, expected_sha256):
         import hashlib
         import json
-        directory = session.HERE / 'modules/v43.1-6.18.16-x86-64-v3'
+        directory = session.HERE / 'modules' / f'v{version.split()[0]}-{release}-x86-64-v3'
         bundle = json.loads((directory / 'compat.json').read_text())
-        host = dict(version='43.1 2026/05/29 04:36', kernel='6.18.16', arch='x86_64',
+        host = dict(version=version, kernel=release, arch='x86_64',
                     machine='x86_64', vendor='AuthenticAMD', flags=['svm'])
-        image, = bundle['additional_images']
-        self.assertEqual(image['kernel_sha256'],
-                         'cada43ce69957ab551a171915ac023a560e521066b8711f82938f389b736ec4f')
+        image, = [entry for entry in bundle['additional_images']
+                  if entry['version'] == version and entry['arch'] == host['arch']]
+        self.assertEqual(image['kernel_sha256'], expected_sha256)
+        # A v3 build timestamp alone must never qualify a generic image.
+        with self.assertRaisesRegex(RuntimeError, 'Aucun lot'):
+            session.select_bundle({**host, 'version': bundle['version']}, [(directory, bundle)])
         with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
             root = Path(work)
             kernel = root / 'linux'

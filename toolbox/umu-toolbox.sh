@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.14.0"
+TOOLBOX_VERSION="0.14.1"
 INTEGRATION_VERSION="3.11.0"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"

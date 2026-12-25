@@ -214,10 +214,11 @@ KVM pour la session. Fermez les machines virtuelles et utilisez une bibliothèqu
 de jeu de confiance. Une défaillance du module peut bloquer Batocera ou
 interrompre les écritures. Si KVM ne revient pas, redémarrez Batocera.
 Les modules nécessitent un processeur AMD compatible x86-64-v3 avec SVM activé.
-Les essais sur machine ont réussi avec la v44 (7.2.8) et la v43.1 Xorg
-du 29/05/2026 à 04:36 (6.18.16). Pour cette image Xorg, la Toolbox vérifie
-aussi l’empreinte du noyau et le niveau CPU via la glibc. L’image officielle
-43.1 x86-64-v3 reste à tester sur machine.
+La Toolbox reconnaît les images Xorg x86_64 du 16/11/2026 à 12:25
+(v44, Linux 7.2.8) et du 29/05/2026 à 04:36 (v43.1, Linux 6.18.16).
+Elle vérifie aussi le SHA-256 de /boot/boot/linux et le niveau CPU via la glibc.
+Les essais sur machine ont réussi avec la v44 x86-64-v3 et la v43.1 Xorg.
+La v44 Xorg et la v43.1 x86-64-v3 restent à tester sur machine.
 
 
 
