@@ -129,7 +129,7 @@ unprotect_umu_runners() {
     UMU_PROTECTED_MOUNTS=()
 }
 
-log "===== Batocera UMU runner v3.11.0 ====="
+log "===== Batocera UMU runner v3.11.1-test1 ====="
 log "date=$(date -Is 2>/dev/null || date)"
 log "uid=$(id)"
 log "runner=$RUNNER_DIR"
@@ -1154,12 +1154,13 @@ persist_split_wine_prefix() {
     # Mirror matching directories in place. Removing whole OverlayFS roots
     # (notably dosdevices) can fail even though their entries are writable.
     # Replace files privately so a destination hardlink never modifies a runner.
-    if ! python3 - "$source" "$target" "$GAME_DIR" "${UWT_GAME_BACKUP_NAME:-}" \
-        "${CACHE_PLAN:-[]}" >>"$LOG" 2>&1 <<'PREFIX_RETURN_SYNC'
+    if ! python3 -I - "$source" "$target" "$GAME_DIR" "${UWT_GAME_BACKUP_NAME:-}" \
+        "${CACHE_PLAN:-[]}" "${ISOLATION_RUNNER:-}" >>"$LOG" 2>&1 <<'PREFIX_RETURN_SYNC'
 from pathlib import Path
 import filecmp
 import json
 import os
+import runpy
 import shutil
 import stat
 import sys
@@ -1169,6 +1170,10 @@ import uuid
 source, target = map(Path, sys.argv[1:3])
 game, backup = sys.argv[3:5]
 plan = json.loads(sys.argv[5])
+selected = Path(sys.argv[6]).resolve(strict=True) if len(sys.argv) > 6 and sys.argv[6] else None
+if selected:
+    keep_system_link = runpy.run_path(str(selected / 'umu-batocera/prefix-isolation.py'))['keep_system_link']
+windows = target / 'drive_c/windows'
 save = plan.get('save') if isinstance(plan, dict) else None
 caches = {Path(p) for p in (plan['caches'] if save else plan)}
 # Validate both chains BEFORE the first write. A missing, replaced or
@@ -1253,6 +1258,12 @@ def mirror(src, dst, relative=Path('.')):
         children = {p.name: p for p in src.iterdir() if not excluded(relative, p.name)}
         for old in list(dst.iterdir()):
             if excluded(relative, old.name):
+                continue
+            # Do not mirror a temporary omission as a deletion in the shared
+            # bottle. Real replacements and ordinary deletions still propagate.
+            if (selected and dst.is_relative_to(windows) and old.is_symlink()
+                    and keep_system_link(old, src / old.name, windows, selected)):
+                children.pop(old.name, None)
                 continue
             if old.name not in children:
                 remove(old)
@@ -1664,8 +1675,10 @@ fi
 
 # Check the actual Proton prefix, including executable-based discovery. A fresh
 # standalone compatdata directory has no pfx yet. Never treat an empty path as cwd.
+ISOLATION_RUNNER=""
 isolate_application_prefix() {
     local target="$PREFIX/pfx"
+    local extra=()
     if [ -n "$EMBEDDED_PREFIX" ]; then
         target="$PFX_BIND_SOURCE"
     elif [ -L "$target" ]; then
@@ -1675,8 +1688,13 @@ isolate_application_prefix() {
         return 0
     fi
     [ -n "$target" ] && [ -d "$target" ] || return 1
-    python3 "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$target" \
-        --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" >>"$LOG" 2>&1
+    if [ "$target" = "${MATERIALIZED_PREFIX:-}" ] && [ "${RUNTIME_TRACKED:-0}" -eq 1 ] &&
+       { [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ] || [ "${COMPRESSED_OVERLAY:-0}" -eq 1 ]; }; then
+        extra=(--materialized)
+        ISOLATION_RUNNER="$RUNNER_DIR"
+    fi
+    python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$target" \
+        --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" "${extra[@]}" >>"$LOG" 2>&1
 }
 
 if ! isolate_application_prefix; then

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Detach Windows files pointing into runners without traversing save links."""
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import shutil
@@ -49,7 +50,71 @@ def retired_winegstreamer(path, windows, selected_runner, arch, expected):
     return False
 
 
-def runner_file_source(path, runners, selected_runner=None, windows=None):
+def module_layout(parts, name):
+    """Return a recognized Wine PE layout relative to a runner's library root."""
+    layout = parts[1:]
+    if layout[:1] in (('files',), ('dist',)):
+        layout = layout[1:]
+    if (len(layout) == 4 and layout[1] == 'wine'
+            and layout[2] in ('i386-windows', 'x86_64-windows')
+            and layout[0] in library_dirs(layout[2])
+            and layout[3].casefold() == name.casefold()):
+        return layout
+    return None
+
+
+def system_module(relative, arch):
+    """Only Wine's system locations, never an arbitrary application subdirectory."""
+    directory = 'system32' if arch == 'x86_64-windows' else 'syswow64'
+    parent = tuple(p.casefold() for p in relative.parent.parts)
+    if parent == (directory,):
+        return relative.suffix.casefold() in {
+            '.dll', '.drv', '.exe', '.sys', '.ax', '.cpl', '.acm', '.ocx',
+        }
+    if parent == (directory, 'drivers'):
+        return relative.suffix.casefold() == '.sys'
+    return (len(parent) == 4 and parent[:3] == (directory, 'driverstore', 'filerepository')
+            and '.inf_' in parent[3] and relative.suffix.casefold() in ('.dll', '.sys'))
+
+
+def absent_system_module(relative, origin, selected, arch, expected):
+    """Distinguish a distribution difference from an unusable replacement."""
+    if not system_module(relative, arch):
+        return False
+    if origin.is_file() and pe_machine(origin) != expected:
+        return False
+    # Never infer absence from an incomplete installation or a different ABI.
+    # Either packaging layout may contain a broken link or a bad PE, and the
+    # default prefix can still require a module absent from the library tree.
+    complete = False
+    for base in (selected / 'files', selected, selected / 'dist'):
+        default = base / 'share/default_pfx/drive_c/windows'
+        if os.path.lexists(default / relative):
+            return False
+        for lib in library_dirs(arch):
+            modules = base / lib / 'wine' / arch
+            if os.path.lexists(modules / origin.name):
+                return False
+            if not complete and modules.is_dir() and modules.resolve() == modules:
+                complete = all(p.is_file() and not p.is_symlink() and pe_machine(p) == expected
+                               for p in (modules / 'ntdll.dll', modules / 'kernel32.dll'))
+    return complete
+
+
+def system_link(link, windows, runners):
+    if not link.is_symlink():
+        return False
+    previous = link.resolve()
+    if not previous.is_relative_to(runners):
+        return False
+    layout = module_layout(previous.relative_to(runners).parts, link.name)
+    return bool(layout and system_module(link.relative_to(windows), layout[2]))
+
+
+OMIT = object()
+
+
+def runner_file_source(path, runners, selected_runner=None, windows=None, *, materialized=False):
     origin = path.resolve()
     parts = origin.relative_to(runners).parts
     if not parts:
@@ -58,17 +123,11 @@ def runner_file_source(path, runners, selected_runner=None, windows=None):
     foreign = selected_runner is not None and runner != selected_runner
     if not foreign and origin.is_file():
         return origin
-    layout = parts[1:]
-    if layout[:1] in (('files',), ('dist',)):
-        layout = layout[1:]
     # The architecture directory contains PE modules with many extensions:
     # themes (.msstyles), drivers (.drv/.sys), control panels (.cpl), etc.
     # For a different runner, the PE header below is authoritative.
-    recognized = (len(layout) == 4 and layout[1] == 'wine'
-                  and layout[2] in ('i386-windows', 'x86_64-windows')
-                  and layout[0] in library_dirs(layout[2])
-                  and layout[3].casefold() == path.name.casefold())
-    if recognized:
+    layout = module_layout(parts, path.name)
+    if layout:
         # Never let another installed runner win the same-runner layout repair.
         candidate = runner / 'files' / Path(*layout)
         if (not foreign and parts[1:3] == ('lib', 'wine') and runner.resolve() == runner
@@ -87,12 +146,38 @@ def runner_file_source(path, runners, selected_runner=None, windows=None):
                     and retired_winegstreamer(path, windows, selected_runner, layout[2], expected)):
                 # The replacement has its own DLL name. Never rename or copy it here.
                 return None
+            if (materialized and foreign and windows is not None
+                    and path.name != 'winegstreamer.dll'
+                    and (origin.is_file() or not runner.exists())
+                    and absent_system_module(path.relative_to(windows), origin, selected_runner,
+                                             layout[2], expected)):
+                return OMIT
             if foreign and origin.is_file():
                 raise ValueError(f'no compatible module in selected runner {selected_runner}: {path} -> {origin}')
     # Preserve nonstandard private resources we cannot identify as Wine modules.
     if origin.is_file():
         return origin
     raise ValueError(f'broken runner file link: {path} -> {origin}')
+
+
+def keep_system_link(link, private, windows, selected):
+    """Recheck the original on return, including after interrupted-session reuse.
+
+    An absent module in B must still be available when switching back to A.
+    Also keep the provenance of an unmodified private copy. If Wine or the
+    game actually replaced the file, the normal mirror takes precedence.
+    """
+    if private.is_symlink() or not system_link(link, windows, selected.parent):
+        return False
+    try:
+        module = runner_file_source(link, selected.parent, selected, windows, materialized=True)
+    except ValueError:
+        return False
+    if module is OMIT:
+        return not os.path.lexists(private)
+    return (module is not None and link.is_file() and private.is_file()
+            and private.stat().st_mtime_ns == module.stat().st_mtime_ns
+            and filecmp.cmp(private, module, shallow=False))
 
 
 def runner_font(path, windows, runners, selected_runner):
@@ -151,7 +236,7 @@ def scan_runner_links(prefix, runners):
     return counts
 
 
-def isolate(prefix, runners, selected_runner=None):
+def isolate(prefix, runners, selected_runner=None, *, materialized=False, defer_modules=False):
     prefix = Path(prefix).resolve(strict=True)
     runners = Path(runners).resolve(strict=True)
     if selected_runner is not None:
@@ -161,6 +246,10 @@ def isolate(prefix, runners, selected_runner=None):
             raise ValueError('selected runner must be a real direct child of the runner tree')
     if prefix.is_relative_to(runners):
         raise ValueError('prefix is inside the runner tree')
+    if materialized and (prefix.parent.name != 'materialized-prefixes' or selected_runner is None):
+        raise ValueError('runner switching requires a materialized prefix and a selected runner')
+    if defer_modules and (materialized or selected_runner is None):
+        raise ValueError('only the guard may defer system links to a selected wrapper')
     windows = prefix / 'drive_c/windows'
     if not windows.exists():
         return
@@ -184,12 +273,17 @@ def isolate(prefix, runners, selected_runner=None):
                 shared = not path.is_symlink() and path.stat().st_nlink > 1
                 if not linked and not shared:
                     continue
+                # The guard runs against the original before the launcher
+                # sees the private copy. Preserve the runner identity there.
+                if defer_modules and linked and system_link(path, windows, runners):
+                    continue
                 if linked and selected_runner is not None and runner_font(path, windows, runners, selected_runner):
                     origin = replacement_font(path, selected_runner)
                     if origin is None and path.is_file():
                         origin = path.resolve()
                 else:
-                    origin = runner_file_source(path, runners, selected_runner, windows) if linked else path.resolve()
+                    origin = (runner_file_source(path, runners, selected_runner, windows,
+                                                 materialized=materialized) if linked else path.resolve())
                 plan.append((path, origin, shared, path.resolve()))
             except (OSError, ValueError, RuntimeError) as error:
                 problems.append(str(error))
@@ -198,11 +292,16 @@ def isolate(prefix, runners, selected_runner=None):
                          + '\n'.join(problems))
     # Validate every link before detaching files. An unknown missing component
     # must not leave a partially repaired maintenance prefix.
+    omitted = 0
     for path, origin, shared, previous in plan:
-        if origin is None:
+        if origin is None or origin is OMIT:
             if not path.is_symlink() or path.resolve() != previous:
                 raise ValueError(f'runner link changed during preflight: {path}')
             path.unlink()
+            if origin is OMIT:
+                omitted += 1
+                print(f'prefix_omitted_module={path} previous_target={previous}', flush=True)
+                continue
             kind = 'media' if path.name == 'winegstreamer.dll' else 'font'
             print(f'prefix_removed_stale_{kind}_link={path} previous_target={previous}', flush=True)
             continue
@@ -218,6 +317,8 @@ def isolate(prefix, runners, selected_runner=None):
         if previous != origin:
             print(f'prefix_repaired_link={path} previous_target={previous} replacement={origin}', flush=True)
         print(f'prefix_detached={path} previous_target={previous} hardlink={int(shared)}', flush=True)
+    if materialized:
+        print(f'prefix_omitted_modules={omitted}', flush=True)
 
 
 if __name__ == '__main__':
@@ -225,10 +326,15 @@ if __name__ == '__main__':
     parser.add_argument('prefix')
     parser.add_argument('--runners', default='/userdata/system/wine/custom')
     parser.add_argument('--selected-runner')
+    parser.add_argument('--materialized', action='store_true',
+                        help='omit obsolete foreign system modules in a temporary prefix')
+    parser.add_argument('--defer-modules', action='store_true',
+                        help='guard only: leave system module links to the managed launcher')
     parser.add_argument('--scan', action='store_true', help='report Windows runner links without changes')
     args = parser.parse_args()
     if args.scan:
         for runner, (total, missing) in sorted(scan_runner_links(args.prefix, args.runners).items()):
             print(total, missing, runner.replace('\n', '?').replace('\r', '?'))
     else:
-        isolate(args.prefix, args.runners, args.selected_runner)
+        isolate(args.prefix, args.runners, args.selected_runner, materialized=args.materialized,
+                defer_modules=args.defer_modules)

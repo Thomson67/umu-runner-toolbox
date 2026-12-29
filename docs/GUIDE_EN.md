@@ -388,6 +388,16 @@ module links. It matches 32-bit and 64-bit modules separately. If the check
 fails, read the latest log for the game under /userdata/system/logs/umu-runner
 before making changes to the prefix.
 
+When switching runners, a Windows link may point to a module the new
+runner does not ship. For .wine, .wsquashfs and .wtgz games launched from
+a working copy, the Toolbox verifies the omission and skips the link in
+that copy. The log shows the count under prefix_omitted_modules. Original
+links remain available for the next switch unless the game replaces them.
+
+This happens automatically. A damaged, redirected or wrong-architecture
+replacement still stops launch. Direct prefixes and maintenance commands
+keep their strict checks.
+
 INTEGRITY AND PROTECTION
 
 Managed runners have a manifest of important files. Diagnostics can detect

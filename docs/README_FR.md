@@ -448,6 +448,17 @@ réparer les liens reconnus. Elle respecte l’architecture 32 ou 64 bits.
 Si la vérification échoue, consultez le dernier journal du jeu dans
 /userdata/system/logs/umu-runner avant de modifier le préfixe.
 
+Lors d’un changement de runner, un lien Windows peut viser un module que
+le nouveau runner ne fournit pas. Pour les jeux .wine, .wsquashfs et .wtgz
+lancés avec une copie de travail, la Toolbox écarte ce lien de la copie
+après vérification. Le journal indique le nombre de liens écartés dans
+prefix_omitted_modules. Si le jeu ne les remplace pas, les liens d’origine
+restent disponibles au prochain changement de runner.
+
+Cette opération est automatique. Un module présent mais invalide, redirigé
+ou de la mauvaise architecture bloque toujours la préparation. Les préfixes
+utilisés directement et les commandes de maintenance restent en mode strict.
+
 INTÉGRITÉ ET PROTECTION
 
 Les runners gérés possèdent une liste de contrôle de leurs fichiers importants.

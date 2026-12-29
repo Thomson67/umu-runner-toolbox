@@ -8,6 +8,18 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **[Stable release v0.14.1](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.1)** · Runner integration **3.11.0** · [Installation](#installation)
 
+## Runner switching test · v0.14.2-test1 · integration 3.11.1-test1
+
+Close all Windows games before installing this branch.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-runner-switch/install.sh | UMU_INSTALL_CHANNEL=test-runner-switch bash
+```
+
+A Wine system link left by runner A can now be omitted from runner B’s working copy when B has a valid library for that architecture and supplies no matching module. The launcher checks the library and default prefix before changing the copy. Invalid replacements still stop launch. The return copy preserves omitted links and unchanged system links for the next runner. Changes to ordinary files, saves and settings still synchronize.
+
+Try A → B → A on the same game and check the new runner logs for `prefix_omitted_modules=` and `wine_persistence_result=success`. This applies to materialized .wine and compressed prefixes. Direct bottles and maintenance calls retain their existing checks.
+
 ## Changes in v0.14.1
 
 Artitux and LinUwUx now recognize the official Batocera 44 Xorg image (`x86_64`, 2026/11/16 12:25, Linux 7.2.8). Update the Toolbox and keep your current runner, game archive and `autorun.cmd`. The two existing v44 modules match all required symbol versions in the official kernel. Game launch and KVM restoration on this image still need hardware testing.

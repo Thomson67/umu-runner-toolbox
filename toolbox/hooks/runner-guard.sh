@@ -60,6 +60,18 @@ gameStart)
             prefixes+=("$bottle")
         fi
     fi
+    # Only current, managed UMU wrappers can defer system links to the
+    # private copy. Older integrations and classic Wine keep the full guard.
+    case "${rom,,}" in
+        *.wine|*.wsquashfs|*.wtgz)
+            if [[ "$selected" == *-UMU ]] && [ "${#isolation_args[@]}" -ne 0 ] &&
+               [ ! -L "$ROOT/$selected" ] &&
+               cmp -s "$HELPER" "$ROOT/$selected/umu-batocera/prefix-isolation.py" &&
+               cmp -s "${HELPER%/*}/../bin/wine" "$ROOT/$selected/bin/wine"; then
+                isolation_args+=(--defer-modules)
+                log "isolation_modules_deferred_to_wrapper=$selected"
+            fi ;;
+    esac
     for prefix in "${prefixes[@]}"; do
         [ -n "$prefix" ] || continue
         [ -d "$prefix/drive_c/windows" ] || continue
