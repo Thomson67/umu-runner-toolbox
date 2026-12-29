@@ -129,7 +129,7 @@ unprotect_umu_runners() {
     UMU_PROTECTED_MOUNTS=()
 }
 
-log "===== Batocera UMU runner v3.11.1-test2 ====="
+log "===== Batocera UMU runner v3.11.1-test3 ====="
 log "date=$(date -Is 2>/dev/null || date)"
 log "uid=$(id)"
 log "runner=$RUNNER_DIR"
@@ -278,7 +278,26 @@ if [ -z "$exe" ]; then
     log "mode=fallback-real-wine"
     # wineboot/regedit/winecfg also migrate DLLs. These calls must not bypass
     # isolation when run by Batocera or manually outside EmulationStation.
-    trap unprotect_umu_runners EXIT
+    MAINTENANCE_PREFIX=""
+    MAINTENANCE_STARTED=0
+    maintenance_cleanup() {
+        local status=$?
+        # Wine can leave background helpers alive, including on interruption.
+        # Wait before restoring links and dropping the read-only mounts.
+        if [ "$MAINTENANCE_STARTED" -eq 1 ]; then
+            "$RUNNER_DIR/files/bin/wineserver" -w >>"$LOG" 2>&1
+        fi
+        if [ -n "$MAINTENANCE_PREFIX" ]; then
+            if ! python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$MAINTENANCE_PREFIX" \
+                    --runners "$(dirname "$RUNNER_DIR")" --finish-session "$$" >>"$LOG" 2>&1; then
+                log "ERROR: maintenance link restoration failed, state retained"
+                [ "$status" -ne 0 ] || status=94
+            fi
+        fi
+        unprotect_umu_runners
+        exit "$status"
+    }
+    trap maintenance_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
@@ -287,17 +306,16 @@ if [ -z "$exe" ]; then
         exit 90
     fi
     if is_prefix_root "$ORIGINAL_WINEPREFIX"; then
-        if ! python3 "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$ORIGINAL_WINEPREFIX" \
-            --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" >>"$LOG" 2>&1; then
+        MAINTENANCE_PREFIX="$ORIGINAL_WINEPREFIX"
+        if ! python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$MAINTENANCE_PREFIX" \
+            --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" --session "$$" >>"$LOG" 2>&1; then
             log "FATAL: maintenance prefix isolation failed"
             exit 94
         fi
     fi
+    MAINTENANCE_STARTED=1
     "$REAL_WINE" "$@"
     maintenance_rc=$?
-    # Prefix initialization can leave background Wine helpers alive. Wait for
-    # this prefix's wineserver before removing mounts owned by this wrapper.
-    "$RUNNER_DIR/files/bin/wineserver" -w >>"$LOG" 2>&1
     log "maintenance_exit=$maintenance_rc"
     exit "$maintenance_rc"
 fi
@@ -329,6 +347,21 @@ case "$exe" in
     *)  EXE_ABS="$PWD/$exe" ;;
 esac
 EXE_ABS="$(readlink -f "$EXE_ABS" 2>/dev/null || printf '%s' "$EXE_ABS")"
+
+# Discover a manually launched game before save locking and split-prefix
+# selection. Never promote a Wine utility or a profile directory to payload.
+if [ -z "$ORIGINAL_WINEPREFIX" ] && [ -f "$EXE_ABS" ]; then
+    discovered="$(find_embedded_prefix "$EXE_ABS" 2>/dev/null || true)"
+    if [[ "${discovered,,}" == *.wine && "${discovered,,}" != *.pc.wine &&
+          "$EXE_ABS" == "$discovered"/drive_c/*/* ]]; then
+        payload="${EXE_ABS#"$discovered"/drive_c/}"
+        payload="${payload%%/*}"
+        case "${payload,,}" in
+            windows|system32|syswow64|users|programdata|'program files'|'program files (x86)'|'documents and settings') ;;
+            *) ORIGINAL_WINEPREFIX="$discovered"; log "discovered_game_prefix=$discovered" ;;
+        esac
+    fi
+fi
 
 # Lock before creating adapters, editing game links or materializing a prefix.
 # Re-exec with the same PID and an inherited open file description on fd 9.
@@ -663,7 +696,16 @@ restore_bound_save() {
     SAVE_RESTORE=0
 }
 
+DIRECT_SESSION_PREFIX=""
+finish_prefix_session() {
+    [ -n "${DIRECT_SESSION_PREFIX:-}" ] || return 0
+    python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$DIRECT_SESSION_PREFIX" \
+        --runners "$(dirname "$RUNNER_DIR")" --finish-session "$$" >>"$LOG" 2>&1 || return 1
+    DIRECT_SESSION_PREFIX=""
+}
+
 cleanup_runtime_mounts() {
+    finish_prefix_session || log "ERROR: direct prefix link restoration failed, state retained"
     # Never keep a runtime bind busy because this wrapper shell is still cwd inside it.
     cd /userdata 2>>"$LOG" || cd / 2>>"$LOG" || true
     if ! restore_bound_save; then
@@ -734,13 +776,70 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+# Keep basename keys for top-level games. A nested game's directory belongs
+# in the checksum, never in the adapter's filesystem name.
+select_runtime_identity() {
+    local kind="$1" anchor="$2" safe="$3" legacy_key legacy path_key="$GAME_PATH_ID" status
+    legacy_key="$(printf '%s|%s|%s' "$kind" "$anchor" "$RUNNER_DIR" | cksum | awk '{print $1}')"
+    legacy="/userdata/system/umu/materialized-prefixes/${safe}-${legacy_key}"
+    # A nested game interrupted on an old build may be occupying even
+    # a top-level game's usual key. Keep its temporary alternate resumable.
+    if [ "$GAME_PATH_ID" = "$anchor" ]; then path_key="./$anchor"; fi
+    RUNTIME_KEY="$(printf '%s|%s|%s' "$kind" "$path_key" "$RUNNER_DIR" | cksum | awk '{print $1}')"
+    MATERIALIZED_PREFIX="${legacy%/*}/${safe}-${RUNTIME_KEY}"
+    [ ! -e "$MATERIALIZED_PREFIX" ] || return 0
+    if [ ! -d "$legacy" ]; then
+        if [ "$GAME_PATH_ID" = "$anchor" ]; then
+            MATERIALIZED_PREFIX="$legacy"
+            RUNTIME_KEY="$legacy_key"
+        fi
+        return 0
+    fi
+    # Only the recorded owner may resume a pre-upgrade basename copy.
+    # PrefixStore.begin still checks process, mounts and generation.
+    if python3 -I - "$RUNTIME_HELPER" "$legacy" "$ORIGINAL_PREFIX_CANON" "${RUNNER_DIR##*/}" <<'PYOWNER'
+from pathlib import Path
+import runpy
+import sys
+helper, path, source, runner = sys.argv[1:]
+store = runpy.run_path(helper)['PrefixStore']()
+try:
+    record = store.read(store.path(Path(path)))
+except FileNotFoundError:
+    sys.exit(2)
+sys.exit(0 if (record.get('source'), record.get('runner')) == (source, runner) else 3)
+PYOWNER
+    then
+        status=0
+    else
+        status=$?
+    fi
+    if [ "$status" = 0 ] || { [ "$status" != 3 ] && [ "$GAME_PATH_ID" = "$anchor" ]; }; then
+        MATERIALIZED_PREFIX="$legacy"
+        RUNTIME_KEY="$legacy_key"
+        log "runtime_legacy_identity=$legacy"
+    fi
+}
+
+MATERIALIZED_LOCKED=0
 prepare_materialized_prefix() {
     local begin_rc
     # Hold the lock throughout copying, launch, persistence and mount cleanup.
     # Child processes inherit it, so a killed parent cannot expose a live copy
     # to the next launcher. Manual runtime cleanup probes the same lock.
-    exec 8>/userdata/system/umu/.materialized-prefix.lock || return 1
-    flock -n 8 || { log "ERROR: another materialized-prefix session is active"; return 1; }
+    if [ "${MATERIALIZED_LOCKED:-0}" -eq 0 ]; then
+        exec 8>/userdata/system/umu/.materialized-prefix.lock || return 1
+        flock -n 8 || { log "ERROR: another materialized-prefix session is active"; return 1; }
+        MATERIALIZED_LOCKED=1
+    fi
+    [ "${1:-}" != --lock-only ] || return 0
+    if [ -d "$(dirname "$RUNNER_DIR")/../.umu-link-state" ]; then
+        python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$ORIGINAL_PREFIX_CANON" \
+            --runners "$(dirname "$RUNNER_DIR")" --recover >>"$LOG" 2>&1 || return 1
+    fi
+    if [ -n "${RUNTIME_KIND:-}" ]; then
+        select_runtime_identity "$RUNTIME_KIND" "$RUNTIME_ANCHOR" "$RUNTIME_SAFE" || return 1
+    fi
     python3 "$RUNTIME_HELPER" begin "$MATERIALIZED_PREFIX" \
         --source "$ORIGINAL_PREFIX_CANON" --game-dir "$GAME_DIR" --pid "$$" \
         --runner "${RUNNER_DIR##*/}" --log "$LOG" --runner-root "$RUNNER_DIR" \
@@ -780,16 +879,21 @@ fi
 
 EFFECTIVE_WINEPREFIX="$ORIGINAL_WINEPREFIX"
 IDENTITY_ANCHOR=""
+GAME_PATH_ID=""
+RUNTIME_KIND=""
 COMPRESSED_OVERLAY=0
 ORIGINAL_PREFIX_CANON="$(readlink -f "$ORIGINAL_WINEPREFIX" 2>/dev/null || printf '%s' "$ORIGINAL_WINEPREFIX")"
 
 case "$(printf '%s' "$ORIGINAL_WINEPREFIX" | tr '[:upper:]' '[:lower:]')" in
     /run/wine/*.wsquashfs|/var/run/wine/*.wsquashfs|/run/wine/*.wtgz|/var/run/wine/*.wtgz)
         if [ "$(findmnt -n -o FSTYPE -T "$ORIGINAL_WINEPREFIX" 2>/dev/null || true)" = "overlay" ]; then
+            # A second launch must not detach the first game's live alias.
+            prepare_materialized_prefix --lock-only || exit 82
             COMPRESSED_OVERLAY=1
             compressed_anchor="$(basename "$ORIGINAL_WINEPREFIX")"
+            GAME_PATH_ID="${ORIGINAL_PREFIX_CANON#/run/wine/}"
             alias_safe="$(printf '%s' "$compressed_anchor" | tr -c 'A-Za-z0-9._-' '_')"
-            alias_key="$(printf 'compressed-overlay|%s' "$compressed_anchor" | cksum | awk '{print $1}')"
+            alias_key="$(printf 'compressed-overlay|%s' "$GAME_PATH_ID" | cksum | awk '{print $1}')"
             ALIAS_MOUNT="/userdata/system/umu/merged-prefixes/${alias_safe}-${alias_key}"
             mkdir -p "$ALIAS_MOUNT"
             if mountpoint -q "$ALIAS_MOUNT" 2>/dev/null; then
@@ -879,9 +983,21 @@ if [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
             ;;
     esac
 
+    # Batocera can flatten a nested archive's name in /run/wine. Only
+    # restore its folder when the loop backing path names that same game.
+    archive_device="$(findmnt -n -o SOURCE -T "$OVERLAY_LOWERDIR" 2>/dev/null || true)"
+    if [[ "$archive_device" =~ ^/dev/(loop[0-9]+)$ ]] &&
+       IFS= read -r archive_path <"/sys/class/block/${BASH_REMATCH[1]}/loop/backing_file" 2>/dev/null; then
+        archive_path="${archive_path//\\040/ }"
+        if [[ "$archive_path" == /userdata/roms/windows/*/"$compressed_anchor" ]]; then
+            GAME_PATH_ID="${archive_path#/userdata/roms/windows/}"
+        fi
+    fi
+
     # Materialize the merged Wine prefix, excluding the complete game directory.
-    RUNTIME_KEY="$(printf 'compressed-pfx|%s|%s' "$compressed_anchor" "$RUNNER_DIR" | cksum | awk '{print $1}')"
-    MATERIALIZED_PREFIX="/userdata/system/umu/materialized-prefixes/${alias_safe}-${RUNTIME_KEY}"
+    RUNTIME_KIND=compressed-pfx
+    RUNTIME_ANCHOR="$compressed_anchor"
+    RUNTIME_SAFE="$alias_safe"
     prepare_materialized_prefix && copy_materialized_prefix || exit 82
 
     # Bind Batocera's MERGED game directory outside the pfx. Unlike earlier split-prefix test this
@@ -967,6 +1083,7 @@ case "$(printf '%s' "$pwd_canon_for_pc" | tr '[:upper:]' '[:lower:]')" in
         pc_base_lc="$(basename "$pc_candidate" | tr '[:upper:]' '[:lower:]')"
         if [ -d "$pc_candidate" ] && [ "$prefix_base_lc" = "${pc_base_lc}.wine" ]; then
             PC_GAME_PATH="$pc_candidate"
+            GAME_PATH_ID="${pc_candidate#/userdata/roms/windows/}"
             IDENTITY_ANCHOR="$(basename "$pc_candidate")"
             log "pc_game=1"
             log "pc_game_path=$PC_GAME_PATH"
@@ -1021,8 +1138,13 @@ if [ "$WINE_SPLIT_PREFIX" -eq 1 ]; then
     [ -z "$UWT_GAME_BACKUP_NAME" ] || log "runtime_excluded_uwt_backup=drive_c/$UWT_GAME_BACKUP_NAME"
     wine_anchor="$(basename "$ORIGINAL_PREFIX_CANON")"
     wine_safe="$(printf '%s' "$wine_anchor" | tr -c 'A-Za-z0-9._-' '_')"
-    RUNTIME_KEY="$(printf 'wine-split-pfx|%s|%s' "$wine_anchor" "$RUNNER_DIR" | cksum | awk '{print $1}')"
-    MATERIALIZED_PREFIX="/userdata/system/umu/materialized-prefixes/${wine_safe}-${RUNTIME_KEY}"
+    case "$ORIGINAL_WINEPREFIX" in
+        /userdata/roms/windows/*) GAME_PATH_ID="${ORIGINAL_WINEPREFIX#/userdata/roms/windows/}" ;;
+        *) GAME_PATH_ID="${ORIGINAL_PREFIX_CANON#/userdata/roms/windows/}" ;;
+    esac
+    RUNTIME_KIND=wine-split-pfx
+    RUNTIME_ANCHOR="$wine_anchor"
+    RUNTIME_SAFE="$wine_safe"
     log "wine_split_prefix=1"
     prepare_materialized_prefix && copy_materialized_prefix || exit 82
 
@@ -1155,7 +1277,8 @@ persist_split_wine_prefix() {
     # (notably dosdevices) can fail even though their entries are writable.
     # Replace files privately so a destination hardlink never modifies a runner.
     if ! python3 -I - "$source" "$target" "$GAME_DIR" "${UWT_GAME_BACKUP_NAME:-}" \
-        "${CACHE_PLAN:-[]}" "${ISOLATION_RUNNER:-}" >>"$LOG" 2>&1 <<'PREFIX_RETURN_SYNC'
+        "${CACHE_PLAN:-[]}" "${ISOLATION_RUNNER:-}" "${ORIGINAL_PREFIX_CANON:-}" "${PFX_MOUNT:-}" \
+        >>"$LOG" 2>&1 <<'PREFIX_RETURN_SYNC'
 from pathlib import Path
 import filecmp
 import json
@@ -1236,13 +1359,43 @@ def unchanged_file(src, dst):
     except OSError:
         return False
 
+canonical = Path(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7] else target
+adapter = Path(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else None
+relative_module = None
+
+def returned_link(src, dst, relative):
+    global relative_module
+    raw = os.readlink(src)
+    if not selected or not dst.is_relative_to(windows):
+        return raw
+    old = os.readlink(dst) if dst.is_symlink() else ''
+    if not (raw.startswith('../') or old.startswith('../')):
+        return raw
+    if relative_module is None:
+        relative_module = runpy.run_path(str(selected / 'umu-batocera/prefix-copy.py'))['relative_module']
+    # A new link may have been written from Wine's bind-mounted pfx. Its
+    # parent depth need not match either the private copy or the shared game.
+    module = relative_module(src, raw, selected.parent)
+    if (module is None and raw.startswith('../') and adapter and adapter.is_dir()
+            and adapter.samefile(source)):
+        module = relative_module(adapter / relative, raw, selected.parent)
+    value = str(module) if module is not None else raw
+    if old.startswith('../') and value.startswith('/'):
+        previous = relative_module(canonical / relative, old, selected.parent)
+        if previous is not None and str(previous) == value:
+            return old
+    return value
+
 def mirror(src, dst, relative=Path('.')):
-    global unchanged, unchanged_bytes
+    global unchanged, unchanged_bytes, relative_module
     if src.is_symlink():
         # Keep both directory entries in the same parent. A root staging
         # directory can fail to rename into a merged OverlayFS subdirectory.
         candidate = dst.with_name(reserved + uuid.uuid4().hex)
-        candidate.symlink_to(os.readlink(src))
+        value = returned_link(src, dst, relative)
+        if dst.is_symlink() and os.readlink(dst) == value:
+            return
+        candidate.symlink_to(value)
         try:
             if dst.exists() and dst.is_dir() and not dst.is_symlink():
                 remove(dst)
@@ -1261,10 +1414,23 @@ def mirror(src, dst, relative=Path('.')):
                 continue
             # Do not mirror a temporary omission as a deletion in the shared
             # bottle. Real replacements and ordinary deletions still propagate.
-            if (selected and dst.is_relative_to(windows) and old.is_symlink()
-                    and keep_system_link(old, src / old.name, windows, selected)):
-                children.pop(old.name, None)
-                continue
+            if selected and dst.is_relative_to(windows) and old.is_symlink():
+                previous = None
+                if canonical != target and os.readlink(old).startswith('../'):
+                    if relative_module is None:
+                        relative_module = runpy.run_path(str(selected / 'umu-batocera/prefix-copy.py'))['relative_module']
+                    previous = relative_module(canonical / relative / old.name, os.readlink(old), selected.parent)
+                keep = keep_system_link(old, src / old.name, windows, selected, previous)
+                if keep:
+                    if isinstance(keep, Path):
+                        candidate = old.with_name(reserved + uuid.uuid4().hex)
+                        candidate.symlink_to(keep)
+                        try:
+                            os.replace(candidate, old)
+                        finally:
+                            candidate.unlink(missing_ok=True)
+                    children.pop(old.name, None)
+                    continue
             if old.name not in children:
                 remove(old)
         for name, child in children.items():
@@ -1464,6 +1630,65 @@ else
     fi
 fi
 
+# Older standalone launches stored the only copy of user data directly in
+# compatdata. Seed each runner once, retaining the original for rollback.
+seed_standalone_prefix() {
+    local old_key old
+    old_key="$(printf 'standalone|%s' "$EXE_ABS" | cksum | awk '{print $1}')"
+    old="$COMPAT_ROOT/${GAME_SAFE}-${old_key}"
+    if [ -e "$PREFIX" ] || [ -L "$PREFIX" ]; then
+        [ -d "$PREFIX" ] && [ ! -L "$PREFIX" ] && [ "$PREFIX" != "$old" ]
+        return
+    fi
+    [ -e "$old" ] || [ -L "$old" ] || return 0
+    python3 -I - "$old" "$PREFIX" >>"$LOG" 2>&1 <<'PYSEED'
+from pathlib import Path
+import fcntl, os, shutil, subprocess, sys, tempfile
+
+old, new = map(Path, sys.argv[1:])
+marker = old / '.umu-standard-prefix'
+if old.is_symlink() or not old.is_dir() or marker.is_symlink() or not marker.is_file():
+    raise ValueError(f'unverified standalone prefix kept untouched: {old}')
+lock = os.open(old, os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+if os.path.lexists(new):
+    raise ValueError(f'concurrent standalone import: {new}')
+pfx = old / 'pfx'
+if pfx.is_symlink() and pfx.resolve(strict=True) != old.resolve(strict=True):
+    raise ValueError(f'redirected standalone prefix: {pfx}')
+if subprocess.run(['findmnt', '-rn', '-M', str(pfx)], stdout=subprocess.DEVNULL).returncode == 0:
+    raise ValueError(f'active standalone mount: {pfx}')
+
+def snapshot():
+    result = {}
+    for path in old.rglob('*'):
+        info = path.lstat()
+        result[path.relative_to(old)] = (info.st_ino, info.st_size, info.st_ctime_ns)
+    return result
+
+before = snapshot()
+stage = Path(tempfile.mkdtemp(prefix='.umu-seed-', dir=new.parent))
+try:
+    subprocess.run(['cp', '-a', '--', str(old) + '/.', str(stage)], check=True)
+    # Keep external save redirects. Rebase self-references such as an
+    # absolute pfx -> old or dosdevices/c: -> old/drive_c on the new root.
+    for rel in before:
+        link = stage / rel
+        if link.is_symlink():
+            dest = Path(os.path.abspath(old / rel.parent / os.readlink(link)))
+            if dest.is_relative_to(old):
+                link.unlink()
+                link.symlink_to(os.path.relpath(new / dest.relative_to(old), new / rel.parent))
+    if before != snapshot() or os.path.lexists(new):
+        raise ValueError('standalone prefix changed during import')
+    stage.rename(new)
+    print(f'standalone_prefix_seeded={new} original={old}')
+finally:
+    if stage.exists():
+        shutil.rmtree(stage)
+PYSEED
+}
+
 GAME_BASENAME="$(basename "$EXE_ABS")"
 GAME_STEM="${GAME_BASENAME%.*}"
 GAME_SAFE="$(printf '%s' "$GAME_STEM" | tr -c 'A-Za-z0-9._-' '_')"
@@ -1480,17 +1705,21 @@ if [ -n "$EMBEDDED_PREFIX" ]; then
     # shader/cache state get a runner-specific directory. This prevents a test
     # with CachyOS/GE/GDK version A from upgrading or downgrading the compatdata
     # metadata subsequently consumed by runner B.
-    ident="embedded|$anchor|$(basename "$RUNNER_DIR")"
+    ident="embedded|${GAME_PATH_ID:-$anchor}|${RUNNER_DIR##*/}"
     if [ "$COMPRESSED_OVERLAY" -eq 1 ] && [ -n "${GAMEVIEW:-}" ]; then
-        ident="compressed|$anchor|$(basename "$RUNNER_DIR")"
+        ident="compressed|${GAME_PATH_ID:-$anchor}|${RUNNER_DIR##*/}"
     fi
     prefix_stem="${anchor%.wine}"
     GAME_SAFE="$(printf '%s' "$prefix_stem" | tr -c 'A-Za-z0-9._-' '_')"
 else
-    ident="standalone|$EXE_ABS"
+    ident="standalone|$EXE_ABS|${RUNNER_DIR##*/}"
 fi
 GAME_KEY="$(printf '%s' "$ident" | cksum | awk '{print $1}')"
 PREFIX="$COMPAT_ROOT/${GAME_SAFE}-${GAME_KEY}"
+if [ -z "$EMBEDDED_PREFIX" ] && ! seed_standalone_prefix; then
+    log "ERROR: standalone import refused; original retained"
+    exit 74
+fi
 mkdir -p "$PREFIX" "$UMU_CACHE"
 
 MODE="standard"
@@ -1586,6 +1815,8 @@ export STORE=""
 # so ordinary .wine launches incorrectly resolved to /userdata/roms/windows/.
 if [ -n "${PC_GAME_PATH:-}" ]; then
     UMU_GAME_PATH="$PC_GAME_PATH"
+elif [ -n "${GAME_PATH_ID:-}" ] && [[ "$GAME_PATH_ID" != /* ]]; then
+    UMU_GAME_PATH="/userdata/roms/windows/$GAME_PATH_ID"
 elif [ -n "${IDENTITY_ANCHOR:-}" ]; then
     UMU_GAME_PATH="/userdata/roms/windows/$IDENTITY_ANCHOR"
 elif [ -n "${anchor:-}" ]; then
@@ -1692,6 +1923,9 @@ isolate_application_prefix() {
        { [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ] || [ "${COMPRESSED_OVERLAY:-0}" -eq 1 ]; }; then
         extra=(--materialized)
         ISOLATION_RUNNER="$RUNNER_DIR"
+    else
+        DIRECT_SESSION_PREFIX="$target"
+        extra=(--session "$$")
     fi
     python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$target" \
         --runners "$(dirname "$RUNNER_DIR")" --selected-runner "$RUNNER_DIR" "${extra[@]}" >>"$LOG" 2>&1
@@ -1787,6 +2021,10 @@ if [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ] || [ "$COMPRESSED_OVERLAY" -eq 1 ]; then
     fi
 fi
 
+if [ -n "${DIRECT_SESSION_PREFIX:-}" ] && ! finish_prefix_session; then
+    log "ERROR: direct prefix link restoration failed"
+    exit 94
+fi
 log "exit=$rc"
 exit "$rc"
 

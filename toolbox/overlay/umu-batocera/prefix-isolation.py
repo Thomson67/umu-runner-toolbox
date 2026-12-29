@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Detach Windows files pointing into runners without traversing save links."""
 import argparse
+import fcntl
 import filecmp
+from functools import lru_cache
+import hashlib
+import json
+import uuid
 import os
 from pathlib import Path
 import re
@@ -30,7 +35,7 @@ def library_dirs(arch):
 def retired_winegstreamer(path, windows, selected_runner, arch, expected):
     """Check that the selected distribution deliberately retired this DLL."""
     directory = 'system32' if arch == 'x86_64-windows' else 'syswow64'
-    if path != windows / directory / 'winegstreamer.dll':
+    if template_relative(path.relative_to(windows), arch) != Path(directory) / 'winegstreamer.dll':
         return False
     bases = (selected_runner / 'files', selected_runner, selected_runner / 'dist')
     # Never treat broken, redirected or incompatible replacements as absent.
@@ -51,48 +56,115 @@ def retired_winegstreamer(path, windows, selected_runner, arch, expected):
     return False
 
 
+GRAPHICS = ('dxvk', 'vkd3d', 'vkd3d-proton')
+MACHINE = {'x86_64-windows': 0x8664, 'i386-windows': 0x14c}
+
+
 def module_layout(parts, name):
-    """Return a recognized Wine PE layout relative to a runner's library root."""
+    """Recognize PE libraries and the per-ABI Proton graphics directories."""
     layout = parts[1:]
     if layout[:1] in (('files',), ('dist',)):
         layout = layout[1:]
-    if (len(layout) == 4 and layout[1] == 'wine'
-            and layout[2] in ('i386-windows', 'x86_64-windows')
-            and layout[0] in library_dirs(layout[2])
-            and layout[3].casefold() == name.casefold()):
+    if (len(layout) != 4 or layout[1] != 'wine'
+            or layout[3].casefold() != name.casefold()):
+        return None
+    if layout[2] in MACHINE and layout[0] in library_dirs(layout[2]):
+        return layout
+    if layout[2] in GRAPHICS and layout[0] in ('lib', 'lib64') and name.lower().endswith('.dll'):
         return layout
     return None
 
 
+def module_arch(layout):
+    if layout[2] in MACHINE:
+        return layout[2]
+    return 'x86_64-windows' if layout[0] == 'lib64' else 'i386-windows'
+
+
+def roots(runner):
+    return runner / 'files', runner, runner / 'dist'
+
+
+def declared(relative, runner, origin):
+    """Require the distribution itself to declare this exact mapping."""
+    if not origin.is_file():
+        return False
+    for base in roots(runner):
+        template = base / 'share/default_pfx/drive_c/windows' / relative
+        if (template.is_symlink() and template.parent.resolve() == template.parent
+                and template.resolve() == origin):
+            return True
+    return False
+
+
 def system_module(relative, arch, runner, origin):
-    """Only Wine's system locations, never an arbitrary application subdirectory."""
-    directory = 'system32' if arch == 'x86_64-windows' else 'syswow64'
+    """Accept unusual subdirectories, aliases and extensions only by template."""
+    if origin.name.casefold() != relative.name.casefold():
+        return declared(relative, runner, origin)
     parent = tuple(p.casefold() for p in relative.parent.parts)
     if parent[:1] == ('microsoft.net',):
         framework = 'framework64' if arch == 'x86_64-windows' else 'framework'
         return (len(parent) == 3 and parent[1] == framework
                 and re.fullmatch(r'v[0-9]+(?:\.[0-9]+){1,3}', parent[2]) is not None
                 and relative.suffix.casefold() in ('.dll', '.exe'))
-    if parent == (directory,):
-        return relative.suffix.casefold() in {
-            '.dll', '.drv', '.exe', '.sys', '.ax', '.cpl', '.acm', '.ocx',
-        }
-    if parent == (directory, 'drivers'):
-        return relative.suffix.casefold() == '.sys'
     if parent[:1] in (('system32',), ('syswow64',)):
-        return (len(parent) == 4 and parent[:3] == (directory, 'driverstore', 'filerepository')
-                and '.inf_' in parent[3] and relative.suffix.casefold() in ('.dll', '.sys'))
-    # Other Wine components can live outside the standard directories.
-    # Require the old distribution itself to declare this exact mapping.
-    # A matching filename or a link created by the game is insufficient.
-    if not origin.is_file():
-        return False
-    for base in (runner / 'files', runner, runner / 'dist'):
-        template = base / 'share/default_pfx/drive_c/windows' / relative
-        if (template.is_symlink() and template.parent.resolve() == template.parent
-                and template.resolve() == origin):
+        ext = relative.suffix.casefold()
+        if len(parent) == 1 and ext in {'.dll', '.drv', '.exe', '.sys', '.ax', '.cpl', '.acm', '.ocx'}:
             return True
-    return False
+        if parent[1:] == ('drivers',) and ext == '.sys':
+            return True
+        if (len(parent) == 4 and parent[1:3] == ('driverstore', 'filerepository')
+                and '.inf_' in parent[3] and ext in ('.dll', '.sys')):
+            return True
+    return declared(relative, runner, origin)
+
+
+@lru_cache(maxsize=8)
+def system32_arch(windows):
+    # Pure Win32 has no WoW64 split. Never infer it from missing directories
+    # in a partially extracted prefix. Read the registry header once per run.
+    registry = windows.parent.parent / 'system.reg'
+    if registry.is_file() and not registry.is_symlink():
+        with registry.open('rb') as stream:
+            if b'#arch=win32' in stream.read(1024).splitlines():
+                return 'i386-windows'
+    return 'x86_64-windows'
+
+
+def check_arch(relative, arch, windows, origin):
+    parent = tuple(p.casefold() for p in relative.parent.parts)
+    required = None
+    if parent[:1] == ('system32',):
+        required = system32_arch(windows)
+    elif parent[:1] == ('syswow64',) or parent[:2] == ('microsoft.net', 'framework'):
+        required = 'i386-windows'
+    elif parent[:2] == ('microsoft.net', 'framework64'):
+        required = 'x86_64-windows'
+    if required and arch != required:
+        raise ValueError(f'no compatible module: {windows / relative} requires {required}, got {origin}')
+
+
+def template_relative(relative, arch):
+    # A validated pure Win32 system32 uses the distribution's 32-bit files.
+    if arch == 'i386-windows' and relative.parts[0].lower() == 'system32':
+        return Path('syswow64', *relative.parts[1:])
+    return relative
+
+
+def selected_mapping(relative, selected, arch):
+    """Resolve a declared PE alias without following a link out of this runner."""
+    for base in roots(selected):
+        entry = base / 'share/default_pfx/drive_c/windows' / template_relative(relative, arch)
+        if not entry.is_symlink():
+            continue
+        target = entry.resolve()
+        if (entry.parent.resolve() == entry.parent and target.is_relative_to(selected)
+                and target.is_file()):
+            layout = module_layout(target.relative_to(selected.parent).parts, target.name)
+            if layout and module_arch(layout) == arch and pe_machine(target) == MACHINE[arch]:
+                return target
+        raise ValueError(f'no compatible module in selected runner template: {entry}')
+    return None
 
 
 def absent_system_module(relative, runner, origin, selected, arch, expected):
@@ -107,11 +179,13 @@ def absent_system_module(relative, runner, origin, selected, arch, expected):
     complete = False
     for base in (selected / 'files', selected, selected / 'dist'):
         default = base / 'share/default_pfx/drive_c/windows'
-        if os.path.lexists(default / relative):
+        if os.path.lexists(default / template_relative(relative, arch)):
             return False
         for lib in library_dirs(arch):
             modules = base / lib / 'wine' / arch
-            if os.path.lexists(modules / origin.name):
+            if (os.path.lexists(modules / origin.name) or os.path.lexists(modules / relative.name)
+                    or any(os.path.lexists(modules.parent / group / relative.name)
+                           for group in GRAPHICS if lib == ('lib64' if arch == 'x86_64-windows' else 'lib'))):
                 return False
             if not complete and modules.is_dir() and modules.resolve() == modules:
                 complete = all(p.is_file() and not p.is_symlink() and pe_machine(p) == expected
@@ -119,84 +193,105 @@ def absent_system_module(relative, runner, origin, selected, arch, expected):
     return complete
 
 
-def system_link(link, windows, runners):
+def system_link(link, windows, runners, previous=None):
     if not link.is_symlink():
         return False
-    previous = link.resolve()
+    previous = previous or link.resolve()
     if not previous.is_relative_to(runners):
         return False
     parts = previous.relative_to(runners).parts
-    layout = module_layout(parts, link.name)
-    return bool(layout and system_module(link.relative_to(windows), layout[2], runners / parts[0], previous))
+    layout = module_layout(parts, previous.name)
+    return bool(layout and system_module(link.relative_to(windows), module_arch(layout),
+                                         runners / parts[0], previous))
 
 
 OMIT = object()
 
 
-def runner_file_source(path, runners, selected_runner=None, windows=None, *, materialized=False):
-    origin = path.resolve()
+def runner_file_source(path, runners, selected_runner=None, windows=None, *, materialized=False,
+                       previous=None):
+    origin = previous or path.resolve()
     parts = origin.relative_to(runners).parts
     if not parts:
         raise ValueError(f'broken runner file link: {path} -> {origin}')
     runner = runners / parts[0]
     foreign = selected_runner is not None and runner != selected_runner
+    layout = module_layout(parts, origin.name)
+    relative = path.relative_to(windows) if windows else None
+    if layout and selected_runner and relative:
+        check_arch(relative, module_arch(layout), windows, origin)
     if not foreign and origin.is_file():
+        if layout and selected_runner and pe_machine(origin) not in (None, MACHINE[module_arch(layout)]):
+            raise ValueError(f'no compatible module: wrong PE architecture for {path} -> {origin}')
         return origin
-    # The architecture directory contains PE modules with many extensions:
-    # themes (.msstyles), drivers (.drv/.sys), control panels (.cpl), etc.
-    # For a different runner, the PE header below is authoritative.
-    layout = module_layout(parts, path.name)
     if layout:
-        # Never let another installed runner win the same-runner layout repair.
+        arch = module_arch(layout)
+        expected = MACHINE[arch]
+        alias = path.name.casefold() != origin.name.casefold()
+        if alias and not (relative and declared(relative, runner, origin)):
+            if origin.is_file():
+                raise ValueError(f'no compatible module: undeclared runner alias {path} -> {origin}')
+            raise ValueError(f'broken runner file link: {path} -> {origin}')
         candidate = runner / 'files' / Path(*layout)
         if (not foreign and parts[1:3] == ('lib', 'wine') and runner.resolve() == runner
-                and candidate.is_file() and candidate.resolve() == candidate):
+                and candidate.is_file() and candidate.resolve() == candidate
+                and (not selected_runner or pe_machine(candidate) == expected)):
             return candidate
         if selected_runner is not None:
-            expected = 0x14c if layout[2] == 'i386-windows' else 0x8664
-            for base in (selected_runner / 'files', selected_runner, selected_runner / 'dist'):
-                for lib in library_dirs(layout[2]):
-                    candidate = base / lib / Path(*layout[1:])
+            if foreign and relative:
+                try:
+                    mapped = selected_mapping(relative, selected_runner, arch)
+                except ValueError:
+                    if not origin.is_file():
+                        raise ValueError(f'broken runner file link: {path} -> {origin}') from None
+                    raise
+                if mapped:
+                    return mapped
+            # A graphics DLL must not silently become Wine's builtin DLL.
+            # Only a template can explicitly redirect across those layouts.
+            libs = (layout[0],) if layout[2] in GRAPHICS else library_dirs(arch)
+            for base in roots(selected_runner):
+                for lib in libs:
+                    candidate = base / lib / 'wine' / layout[2] / (path.name if alias else origin.name)
                     if (candidate.is_file() and candidate.resolve() == candidate
                             and pe_machine(candidate) == expected):
                         return candidate
-            if (foreign and windows is not None and path.name == 'winegstreamer.dll'
+            if (foreign and relative and path.name == 'winegstreamer.dll'
                     and (not origin.exists() or origin.is_file())
-                    and retired_winegstreamer(path, windows, selected_runner, layout[2], expected)):
-                # The replacement has its own DLL name. Never rename or copy it here.
-                return None
-            if (materialized and foreign and windows is not None
-                    and path.name != 'winegstreamer.dll'
+                    and retired_winegstreamer(path, windows, selected_runner, arch, expected)):
+                return OMIT if materialized else None
+            if (materialized and foreign and relative and path.name != 'winegstreamer.dll'
                     and (origin.is_file() or not runner.exists())
-                    and absent_system_module(path.relative_to(windows), runner, origin, selected_runner,
-                                             layout[2], expected)):
+                    and absent_system_module(relative, runner, origin, selected_runner, arch, expected)):
                 return OMIT
             if foreign and origin.is_file():
                 raise ValueError(f'no compatible module in selected runner {selected_runner}: {path} -> {origin}')
-    # Preserve nonstandard private resources we cannot identify as Wine modules.
     if origin.is_file():
         return origin
     raise ValueError(f'broken runner file link: {path} -> {origin}')
 
 
-def keep_system_link(link, private, windows, selected):
-    """Recheck the original on return, including after interrupted-session reuse.
+def unchanged(private, module):
+    return (not private.is_symlink() and private.is_file() and module.is_file()
+            and private.stat().st_mtime_ns == module.stat().st_mtime_ns
+            and filecmp.cmp(private, module, shallow=False))
 
-    An absent module in B must still be available when switching back to A.
-    Also keep the provenance of an unmodified private copy. If Wine or the
-    game actually replaced the file, the normal mirror takes precedence.
-    """
-    if private.is_symlink() or not system_link(link, windows, selected.parent):
+
+def keep_system_link(link, private, windows, selected, previous=None):
+    """Keep A, return a valid successor path for a dead link, or mirror local edits."""
+    previous = previous or link.resolve()
+    if private.is_symlink() or not system_link(link, windows, selected.parent, previous):
         return False
     try:
-        module = runner_file_source(link, selected.parent, selected, windows, materialized=True)
+        module = runner_file_source(link, selected.parent, selected, windows, materialized=True,
+                                    previous=previous)
     except ValueError:
         return False
     if module is OMIT:
         return not os.path.lexists(private)
-    return (module is not None and link.is_file() and private.is_file()
-            and private.stat().st_mtime_ns == module.stat().st_mtime_ns
-            and filecmp.cmp(private, module, shallow=False))
+    if module is not None and unchanged(private, module):
+        return True if previous.is_file() else module
+    return False
 
 
 def runner_font(path, windows, runners, selected_runner):
@@ -255,18 +350,136 @@ def scan_runner_links(prefix, runners):
     return counts
 
 
-def isolate(prefix, runners, selected_runner=None, *, materialized=False, defer_modules=False):
+def process_identity(pid):
+    """Distinguish a live launcher from a reused PID after a crash or reboot."""
+    try:
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        return [pid, boot, fields[19]] if fields[0] != 'Z' else None
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def save_session(state, prefix, runners, pid, plan):
+    # A maintenance operation works on the original. Record only managed
+    # symlinks, never file contents, registries or paths in the save tree.
+    windows = prefix / 'drive_c/windows'
+    entries = []
+    for path, module, shared, previous in plan:
+        if shared or not system_link(path, windows, runners, previous):
+            continue
+        entries.append([str(path.relative_to(windows)), os.readlink(path),
+                        None if module is OMIT else str(module)])
+    if not entries:
+        return
+    owner = process_identity(pid)
+    if not owner:
+        raise ValueError('missing runner session owner')
+    data = dict(prefix=str(prefix), owner=owner, links=entries)
+    fd, temporary = tempfile.mkstemp(dir=state.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(data, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, state)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    print(f'prefix_session_links={len(entries)}', flush=True)
+
+
+def restore_session(state, prefix, runners, finish):
+    if not state.exists():
+        return
+    data = json.loads(state.read_text())
+    owner = data['owner']
+    if data['prefix'] != str(prefix):
+        raise ValueError('mismatched runner session prefix')
+    if finish is not None:
+        if owner != process_identity(finish):
+            raise ValueError('cannot close a different runner session')
+    elif owner == process_identity(owner[0]):
+        raise ValueError(f'prefix is in use by another runner session: {prefix}')
+    windows = prefix / 'drive_c/windows'
+    restored = 0
+    for relative, raw, source in data['links']:
+        path = windows / relative
+        if (not path.is_relative_to(windows) or '..' in Path(relative).parts
+                or path.parent.resolve() != path.parent):
+            raise ValueError(f'changed parent while restoring runner link: {path}')
+        if path.is_symlink() or not path.parent.is_dir():
+            continue
+        original = (path.parent / raw).resolve()
+        if not original.is_relative_to(runners):
+            raise ValueError(f'changed runner target: {path}')
+        if source is None:
+            if os.path.lexists(path):
+                continue  # Wine installed its own file here.
+        else:
+            module = Path(source)
+            if (not module.is_relative_to(runners) or module.resolve() != module
+                    or not unchanged(path, module)):
+                continue  # Preserve new, modified or deliberately deleted files.
+            if not original.is_file():
+                raw = source
+        candidate = path.with_name('.umu-restore-' + uuid.uuid4().hex)
+        candidate.symlink_to(raw)
+        try:
+            os.replace(candidate, path)
+        finally:
+            candidate.unlink(missing_ok=True)
+        restored += 1
+    state.unlink()
+    print(f'prefix_session_restored={restored}', flush=True)
+
+
+def isolate(prefix, runners, selected_runner=None, *, materialized=False, defer_modules=False,
+            defer_auto=False, session=None, finish=None, recover=False):
     prefix = Path(prefix).resolve(strict=True)
     runners = Path(runners).resolve(strict=True)
+    if prefix.is_relative_to(runners):
+        raise ValueError('prefix is inside the runner tree')
+    if session is not None and (not selected_runner or materialized or defer_modules or defer_auto):
+        raise ValueError('invalid direct session')
+    if materialized:
+        return prepare(prefix, runners, selected_runner, materialized, defer_modules, defer_auto)
+    key = hashlib.sha256(os.fsencode(prefix)).hexdigest()
+    state = runners.parent / '.umu-link-state' / (key + '.json')
+    if state.parent.is_symlink() or state.is_symlink():
+        raise ValueError('redirected runner state')
+    # Keep the lock local even for remote game directories. No prefix
+    # changes are made by a recovery request when no session was recorded.
+    if session is None and not state.exists():
+        if finish is not None or recover:
+            return
+        return prepare(prefix, runners, selected_runner, materialized, defer_modules, defer_auto)
+    state.parent.mkdir(mode=0o700, exist_ok=True)
+    lock = os.open(state.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # Ownership is recorded before the first detach. Release the lock
+        # while Wine runs. Later requests check the owner's start time.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        restore_session(state, prefix, runners, finish)
+        if finish is not None or recover:
+            return
+        return prepare(prefix, runners, selected_runner, materialized, defer_modules, defer_auto,
+                       session, state)
+    finally:
+        os.close(lock)
+
+
+def prepare(prefix, runners, selected_runner, materialized, defer_modules, defer_auto,
+            session=None, state=None):
+    system32_arch.cache_clear()
     if selected_runner is not None:
         selected_path = Path(selected_runner).absolute()
         selected_runner = selected_path.resolve(strict=True)
         if (selected_path.is_symlink() or selected_runner.parent != runners or not selected_runner.is_dir()):
             raise ValueError('selected runner must be a real direct child of the runner tree')
-    if prefix.is_relative_to(runners):
-        raise ValueError('prefix is inside the runner tree')
     if materialized and (prefix.parent.name != 'materialized-prefixes' or selected_runner is None):
         raise ValueError('runner switching requires a materialized prefix and a selected runner')
+    if defer_auto and (selected_runner or materialized or defer_modules):
+        raise ValueError("automatic guard requires an unresolved selection")
     if defer_modules and (materialized or selected_runner is None):
         raise ValueError('only the guard may defer system links to a selected wrapper')
     windows = prefix / 'drive_c/windows'
@@ -294,15 +507,23 @@ def isolate(prefix, runners, selected_runner=None, *, materialized=False, defer_
                     continue
                 # The guard runs against the original before the launcher
                 # sees the private copy. Preserve the runner identity there.
-                if defer_modules and linked and system_link(path, windows, runners):
-                    continue
+                if linked and (defer_modules or defer_auto):
+                    previous = path.resolve()
+                    parts = previous.relative_to(runners).parts
+                    if parts and (defer_modules or parts[0].endswith('-UMU')):
+                        layout = module_layout(parts, previous.name)
+                        if layout:
+                            check_arch(path.relative_to(windows), module_arch(layout), windows, previous)
+                        if system_link(path, windows, runners):
+                            continue
                 if linked and selected_runner is not None and runner_font(path, windows, runners, selected_runner):
                     origin = replacement_font(path, selected_runner)
                     if origin is None and path.is_file():
                         origin = path.resolve()
                 else:
                     origin = (runner_file_source(path, runners, selected_runner, windows,
-                                                 materialized=materialized) if linked else path.resolve())
+                                                 materialized=(materialized or session is not None))
+                              if linked else path.resolve())
                 plan.append((path, origin, shared, path.resolve()))
             except (OSError, ValueError, RuntimeError) as error:
                 problems.append(str(error))
@@ -311,6 +532,8 @@ def isolate(prefix, runners, selected_runner=None, *, materialized=False, defer_
                          + '\n'.join(problems))
     # Validate every link before detaching files. An unknown missing component
     # must not leave a partially repaired maintenance prefix.
+    if session is not None:
+        save_session(state, prefix, runners, session, plan)
     omitted = 0
     for path, origin, shared, previous in plan:
         if origin is None or origin is OMIT:
@@ -345,10 +568,15 @@ if __name__ == '__main__':
     parser.add_argument('prefix')
     parser.add_argument('--runners', default='/userdata/system/wine/custom')
     parser.add_argument('--selected-runner')
-    parser.add_argument('--materialized', action='store_true',
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--session', type=int, help='reversible isolation, owned by launcher PID')
+    modes.add_argument('--finish-session', type=int, help='restore unchanged system links for PID')
+    modes.add_argument('--recover', action='store_true', help='restore abandoned sessions only')
+    modes.add_argument('--materialized', action='store_true',
                         help='omit obsolete foreign system modules in a temporary prefix')
     parser.add_argument('--defer-modules', action='store_true',
                         help='guard only: leave system module links to the managed launcher')
+    parser.add_argument('--defer-auto', action='store_true', help='unresolved guard selection')
     parser.add_argument('--scan', action='store_true', help='report Windows runner links without changes')
     args = parser.parse_args()
     if args.scan:
@@ -356,4 +584,5 @@ if __name__ == '__main__':
             print(total, missing, runner.replace('\n', '?').replace('\r', '?'))
     else:
         isolate(args.prefix, args.runners, args.selected_runner, materialized=args.materialized,
-                defer_modules=args.defer_modules)
+                defer_modules=args.defer_modules, defer_auto=args.defer_auto,
+                session=args.session, finish=args.finish_session, recover=args.recover)

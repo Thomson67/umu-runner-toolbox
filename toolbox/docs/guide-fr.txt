@@ -438,9 +438,23 @@ après vérification. Le journal indique le nombre de liens écartés dans
 prefix_omitted_modules. Si le jeu ne les remplace pas, les liens d’origine
 restent disponibles au prochain changement de runner.
 
-Cette opération est automatique. Un module présent mais invalide, redirigé
-ou de la mauvaise architecture bloque toujours la préparation. Les préfixes
-utilisés directement et les commandes de maintenance restent en mode strict.
+Les contrôles couvrent aussi les liens relatifs, les modules graphiques
+et les alias déclarés par Wine. Un lien dont la cible a disparu peut être
+rattaché au runner actif si le jeu a laissé sa copie intacte. La Toolbox
+conserve les fichiers personnalisés. Une architecture incompatible ou une
+cible invalide arrête la préparation et le journal identifie le fichier.
+
+Pour une commande de maintenance comme wineboot ou un préfixe utilisé
+directement, la Toolbox enregistre les liens système avant de les écarter
+temporairement. À la fermeture, elle rétablit les liens sans écraser les
+modifications du jeu. Après une interruption, elle vérifie que le lanceur
+précédent est arrêté avant de reprendre cette opération.
+
+Les jeux homonymes utilisent des dossiers de travail distincts quand le
+chemin du jeu est identifiable. Pour un exécutable sans préfixe, chaque
+runner démarre avec une copie de l’ancien préfixe autonome vérifié, s’il
+existe. L’original est conservé. Les sauvegardes internes évoluent ensuite
+séparément. Les liens vers des sauvegardes externes restent partagés.
 
 INTÉGRITÉ ET PROTECTION
 

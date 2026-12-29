@@ -35,15 +35,17 @@ gameStart)
     done
     # Detach old runner DLL links before classic Wine's prefix migration.
     rom="${5:-}"
+    rom="${rom%/}"
     # Match batocera-wine's per-game -> system -> global selection, including
     # the legacy core fallback. Do not guess a runner from an old prefix link.
     selected=""
     if command -v batocera-settings-get >/dev/null 2>&1; then
         selected="$(batocera-settings-get "windows[\"${rom##*/}\"].wine-runner" windows.wine-runner global.wine-runner 2>/dev/null || true)"
-        if [ -z "$selected" ]; then
+        if [ -z "$selected" ] || [ "${selected,,}" = auto ]; then
             selected="$(batocera-settings-get "windows[\"${rom##*/}\"].core" windows.core global.core 2>/dev/null || true)"
         fi
     fi
+    if [ "${selected,,}" = auto ]; then selected=""; fi
     isolation_args=()
     case "$selected" in
         ''|*/*|.|..) ;;
@@ -60,11 +62,15 @@ gameStart)
             prefixes+=("$bottle")
         fi
     fi
-    # Only current, managed UMU wrappers can defer system links to the
-    # private copy. Older integrations and classic Wine keep the full guard.
+    # With no explicit runner, the launcher resolves the choice later. Only
+    # leave system links to the read-only UMU tree intact in that case. Never
+    # infer the active bottle from the runner that created a link.
     case "${rom,,}" in
-        *.wine|*.wsquashfs|*.wtgz)
-            if [[ "$selected" == *-UMU ]] && [ "${#isolation_args[@]}" -ne 0 ] &&
+        *.pc|*.wine|*.wsquashfs|*.wtgz)
+            if [ -z "$selected" ]; then
+                isolation_args=(--defer-auto)
+                log "isolation_modules_deferred_to_wrapper=auto"
+            elif [[ "$selected" == *-UMU ]] && [ "${#isolation_args[@]}" -ne 0 ] &&
                [ ! -L "$ROOT/$selected" ] &&
                cmp -s "$HELPER" "$ROOT/$selected/umu-batocera/prefix-isolation.py" &&
                cmp -s "${HELPER%/*}/../bin/wine" "$ROOT/$selected/bin/wine"; then

@@ -8,7 +8,7 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **[Stable release v0.14.1](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.1)** · Runner integration **3.11.0** · [Installation](#installation)
 
-## Runner switching test · v0.14.2-test2 · integration 3.11.1-test2
+## Runner switching test · v0.14.2-test3 · integration 3.11.1-test3
 
 Close all Windows games before installing this branch.
 
@@ -18,9 +18,11 @@ curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-r
 
 A Wine system link left by runner A can now be omitted from runner B’s working copy when B has a valid library for that architecture and supplies no matching module. The launcher checks the library and default prefix before changing the copy. Invalid replacements still stop launch. The return copy preserves omitted links and unchanged system links for the next runner. Changes to ordinary files, saves and settings still synchronize.
 
-Test 2 includes Wine modules in versioned Microsoft.NET Framework and Framework64 directories, including `wminet_utils.dll` from DW-Proton. For other locations outside these directories and System32/SysWOW64, the previous runner's default prefix must link the exact same Windows path to the same module. Local .NET files keep their normal behavior.
+Test 3 covers versioned .NET Framework directories, relative links, retired media DLLs, declared Wine aliases, graphics modules and links left by uninstalled runners. Automatic runner selection preserves recognized UMU links until the launcher knows which runner to use. Direct prefixes and maintenance calls use a recoverable record of temporary link changes. A mismatched architecture stops preparation before files are detached.
 
-Try A → B → A on the same game and check the new runner logs for `prefix_omitted_modules=` and `wine_persistence_result=success`. This applies to materialized .wine and compressed prefixes. Direct bottles and maintenance calls retain their existing checks.
+Working directories now use the game path when available to distinguish same-name games. Standalone executables get separate compatdata per runner. Each runner can import a verified legacy prefix once. The original stays in place. Subsequent internal saves are independent, and external save links remain shared.
+
+Try A → B → A on the same game. For materialized .wine and compressed prefixes, check the new runner logs for `prefix_omitted_modules=` and `wine_persistence_result=success`. For direct bottles and maintenance calls that needed temporary changes, check `prefix_session_links=` and `prefix_session_restored=`.
 
 ## Changes in v0.14.1
 

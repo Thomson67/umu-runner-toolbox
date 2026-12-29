@@ -394,9 +394,22 @@ a working copy, the Toolbox verifies the omission and skips the link in
 that copy. The log shows the count under prefix_omitted_modules. Original
 links remain available for the next switch unless the game replaces them.
 
-This happens automatically. A damaged, redirected or wrong-architecture
-replacement still stops launch. Direct prefixes and maintenance commands
-keep their strict checks.
+The checks also cover relative links, graphics modules and aliases
+declared by Wine. A broken link can point to the active runner instead
+if the private copy is unchanged. The Toolbox preserves custom files.
+An invalid or wrong-architecture replacement stops preparation and
+the log identifies the affected file.
+
+For maintenance calls such as wineboot and direct prefixes, the Toolbox
+records system links before setting them aside. It restores them on exit
+without overwriting local changes. After an interruption it first checks
+that the previous launcher has stopped.
+
+Games with identical names have distinct working directories when their
+paths can be identified. For standalone executables, each runner starts
+from a copy of the verified legacy prefix if one exists. The original
+is kept. Internal saves then evolve independently. Links to external
+save folders remain shared.
 
 INTEGRITY AND PROTECTION
 

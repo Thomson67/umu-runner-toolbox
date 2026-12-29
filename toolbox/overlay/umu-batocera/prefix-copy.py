@@ -9,7 +9,9 @@ import runpy
 import shutil
 import subprocess
 import sys
+import uuid
 from contextlib import contextmanager, ExitStack
+from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
 TOOLBOX = Path('/userdata/system/umu/toolbox')
@@ -350,7 +352,74 @@ def size_kib(paths):
     return int(data.splitlines()[-1].split(None, 1)[0])
 
 
-def copy_prefix(source, runtime, game, backup, caches, send, save=None):
+@lru_cache(maxsize=1)
+def module_rules():
+    return runpy.run_path(str(HERE / 'prefix-isolation.py'))
+
+
+def relative_module(link, raw, runners):
+    """Interpret a relative PE link at its original location, before relocation."""
+    if not raw.startswith('../'):
+        return None
+    # Only a plain climb followed by the path into the runner tree. Never
+    # resolve arbitrary save links, junctions or symlinked ancestors.
+    parts = Path(raw).parts
+    parent = link.parent
+    while parts and parts[0] == '..':
+        parent = parent.parent
+        parts = parts[1:]
+    if '..' in parts:
+        return None
+    target = parent.joinpath(*parts)
+    if not target.is_relative_to(runners):
+        return None
+    layout = target.relative_to(runners).parts
+    rules = module_rules()
+    if not rules['module_layout'](layout, target.name):
+        return None
+    check = runners
+    for part in layout:
+        check = check / part
+        if check.is_symlink():
+            return None
+    if target.name.casefold() != link.name.casefold():
+        windows = next((p for p in link.parents if p.name == 'windows' and p.parent.name == 'drive_c'), None)
+        if not windows or not rules['declared'](link.relative_to(windows), runners / layout[0], target):
+            return None
+    return target
+
+
+def rebase_windows_links(source, runtime, original, runners):
+    """cp -a preserved the spelling of links, but the prefix depth changed."""
+    windows = runtime / 'drive_c/windows'
+    if windows.is_symlink() or not windows.is_dir():
+        return
+    stack = [windows]
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.is_symlink():
+                    copied = Path(entry.path)
+                    raw = os.readlink(copied)
+                    if not raw.startswith('../'):
+                        continue
+                    rel = copied.relative_to(runtime)
+                    target = relative_module(original / rel, raw, runners)
+                    if target is None and source != original:
+                        target = relative_module(source / rel, raw, runners)
+                    if target is None:
+                        continue
+                    tmp = copied.with_name('.umu-rebase-' + uuid.uuid4().hex)
+                    tmp.symlink_to(target)
+                    try:
+                        os.replace(tmp, copied)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+
+
+def copy_prefix(source, runtime, game, backup, caches, send, save=None, *, canonical_source=None):
     plain_dir(source / 'drive_c')
     plain_dir(runtime / 'drive_c')
     skipped = caches + ([Path(save['rel'])] if save and not save['game'] else [])
@@ -388,6 +457,7 @@ def copy_prefix(source, runtime, game, backup, caches, send, save=None):
                         pass
         done += size
         send(min(99, done * 100 // max(total, 1)))
+    rebase_windows_links(source, runtime, canonical_source or source, HERE.parent.parent)
     for rel in reversed(dirs):
         if rel in (Path('.'), Path('drive_c')):
             continue
@@ -446,7 +516,8 @@ def prepare(source, runtime, pid, backup, artitux, reuse, locked=''):
             if save:
                 data['save_bind'] = save
             store.write(runtime, data)
-            copy_prefix(source, runtime, game, backup, caches, send, save)
+            copy_prefix(source, runtime, game, backup, caches, send, save,
+                        canonical_source=Path(data['source']))
     plan = dict(caches=paths, save=save) if save else paths
     print(json.dumps(plan, separators=(',', ':')), flush=True)
 

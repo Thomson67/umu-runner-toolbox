@@ -31,7 +31,7 @@ def normalize_title(value: str) -> str:
 def canonical_game_path(value: str) -> str:
     value = (value or "").strip().replace("\\", "/")
     if value.startswith("./"): value = value[2:]
-    return value.rstrip("/")
+    return value.removeprefix("/userdata/roms/windows/").rstrip("/")
 
 def load_gamelist(path: Path):
     root = ET.parse(path).getroot()
