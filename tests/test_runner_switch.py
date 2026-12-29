@@ -49,7 +49,10 @@ class RunnerSwitchTests(unittest.TestCase):
 
     def module(self, runner, rel):
         rel = Path(rel)
-        arch, machine = ARCH[rel.parts[0]]
+        directory = rel.parts[0]
+        if directory == 'Microsoft.NET':
+            directory = {'Framework': 'syswow64', 'Framework64': 'system32'}[rel.parts[1]]
+        arch, machine = ARCH[directory]
         module = runner / 'files/lib/wine' / arch / rel.name
         module.parent.mkdir(parents=True, exist_ok=True)
         module.write_bytes(pe(machine, runner.name + rel.name))
@@ -159,6 +162,97 @@ persist_split_wine_prefix
 
     def test_round_trip_merged_archive(self):
         self.switch(True)
+
+    def test_dotnet_framework_round_trip(self):
+        # Two .NET versions reference the same Wine binary for each ABI.
+        self.old.unlink()
+        rels = [f'Microsoft.NET/{framework}/{version}/wminet_utils.dll'
+                for framework in ('Framework', 'Framework64')
+                for version in ('v2.0.50727', 'v4.0.30319')]
+        for rel in rels:
+            self.link(rel)
+        local = self.source / WINDOWS / 'Microsoft.NET/Framework/v3.5/wminet_utils.dll'
+        local.parent.mkdir()
+        local.write_bytes(b'local .NET install')
+        (self.source / WINDOWS / 'obsolete.txt').touch()
+        self.guard(self.second, compressed=False)
+        for runner in (self.second, self.first):
+            self.session(runner)
+            for rel in rels:
+                original = self.source / WINDOWS / rel
+                private = self.runtime / WINDOWS / rel
+                self.assertTrue(original.is_symlink())
+                if runner == self.second:
+                    self.assertFalse(os.path.lexists(private))
+                else:
+                    self.assertFalse(private.is_symlink())
+                    self.assertEqual(private.read_bytes(), original.read_bytes())
+            self.assertEqual(local.read_bytes(), b'local .NET install')
+        self.assertIn('prefix_omitted_modules=4', self.log.read_text())
+
+    def test_dotnet_replacement_is_preferred_and_architecture_is_checked(self):
+        rel = 'Microsoft.NET/Framework64/v4.0.30319/other.dll'
+        self.link(rel)
+        replacement = self.module(self.second, rel)
+        shutil.copytree(self.source, self.runtime, symlinks=True)
+        data = replacement.read_bytes()
+        replacement.write_bytes(pe(0x14c, 'wrong'))
+        self.assertNotEqual(self.invoke(self.runtime, '--materialized').returncode, 0)
+        private = self.runtime / WINDOWS / rel
+        self.assertTrue(private.is_symlink())
+        replacement.write_bytes(data)
+        result = self.invoke(self.runtime, '--materialized')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(private.read_bytes(), data)
+        self.assertFalse(private.samefile(replacement))
+
+    def test_dotnet_does_not_cover_unrelated_or_wrong_architecture_paths(self):
+        shutil.copytree(self.source, self.runtime, symlinks=True)
+        module = self.module(self.first, 'Microsoft.NET/Framework64/v4.0.30319/other.dll')
+        for rel in ('Framework/v4.0.30319', 'Framework64/assets', 'Framework64/v4.0.30319/app',
+                    'Framework64/v4.0.30319.bak', 'SomethingElse/v2.0.50727'):
+            with self.subTest(path=rel):
+                link = self.runtime / WINDOWS / 'Microsoft.NET' / rel / module.name
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(module)
+                attempt = self.invoke(self.runtime, '--materialized')
+                self.assertIn('no compatible module', attempt.stderr)
+                self.assertTrue(link.is_symlink())
+                link.unlink()
+
+    def test_extra_location_requires_exact_old_template_and_no_selected_entry(self):
+        relative = WINDOWS / 'Resources/Themes/example/example.msstyles'
+        module = self.first / 'files/lib/wine/x86_64-windows' / relative.name
+        module.write_bytes(pe(0x8664, 'theme'))
+        original = self.source / relative
+        original.parent.mkdir(parents=True)
+        original.symlink_to(module)
+        template = self.first / 'files/share/default_pfx' / relative
+        template.parent.mkdir(parents=True)
+        selected = self.second / 'files/share/default_pfx' / relative
+        selected.parent.mkdir(parents=True)
+        shutil.copytree(self.source, self.runtime, symlinks=True)
+        for issue in ('unknown', 'wrong-template', 'required-by-selected'):
+            with self.subTest(issue=issue):
+                if issue == 'wrong-template':
+                    template.symlink_to(module.with_name('kernel32.dll'))
+                elif issue == 'required-by-selected':
+                    template.symlink_to(module)
+                    selected.symlink_to(selected.parent / 'missing')
+                attempt = self.invoke(self.runtime, '--materialized')
+                self.assertIn('no compatible module', attempt.stderr)
+                self.assertTrue((self.runtime / relative).is_symlink())
+                template.unlink(missing_ok=True)
+                selected.unlink(missing_ok=True)
+        template.symlink_to(os.path.relpath(module, template.parent))
+        (self.source / WINDOWS / 'obsolete.txt').touch()
+        self.guard(self.second, compressed=False)
+        self.session(self.second)
+        self.assertFalse(os.path.lexists(self.runtime / relative))
+        self.assertTrue(original.is_symlink())
+        self.session(self.first)
+        self.assertEqual((self.runtime / relative).read_bytes(), module.read_bytes())
+        self.assertTrue(original.is_symlink())
 
     def invoke(self, prefix, *args):
         return subprocess.run([sys.executable, '-I', HELPER, prefix, '--runners', self.runners,

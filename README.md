@@ -8,7 +8,7 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **[Stable release v0.14.1](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.1)** · Runner integration **3.11.0** · [Installation](#installation)
 
-## Runner switching test · v0.14.2-test1 · integration 3.11.1-test1
+## Runner switching test · v0.14.2-test2 · integration 3.11.1-test2
 
 Close all Windows games before installing this branch.
 
@@ -17,6 +17,8 @@ curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-r
 ```
 
 A Wine system link left by runner A can now be omitted from runner B’s working copy when B has a valid library for that architecture and supplies no matching module. The launcher checks the library and default prefix before changing the copy. Invalid replacements still stop launch. The return copy preserves omitted links and unchanged system links for the next runner. Changes to ordinary files, saves and settings still synchronize.
+
+Test 2 includes Wine modules in versioned Microsoft.NET Framework and Framework64 directories, including `wminet_utils.dll` from DW-Proton. For other locations outside these directories and System32/SysWOW64, the previous runner's default prefix must link the exact same Windows path to the same module. Local .NET files keep their normal behavior.
 
 Try A → B → A on the same game and check the new runner logs for `prefix_omitted_modules=` and `wine_persistence_result=success`. This applies to materialized .wine and compressed prefixes. Direct bottles and maintenance calls retain their existing checks.
 

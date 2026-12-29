@@ -4,6 +4,7 @@ import argparse
 import filecmp
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -63,23 +64,40 @@ def module_layout(parts, name):
     return None
 
 
-def system_module(relative, arch):
+def system_module(relative, arch, runner, origin):
     """Only Wine's system locations, never an arbitrary application subdirectory."""
     directory = 'system32' if arch == 'x86_64-windows' else 'syswow64'
     parent = tuple(p.casefold() for p in relative.parent.parts)
+    if parent[:1] == ('microsoft.net',):
+        framework = 'framework64' if arch == 'x86_64-windows' else 'framework'
+        return (len(parent) == 3 and parent[1] == framework
+                and re.fullmatch(r'v[0-9]+(?:\.[0-9]+){1,3}', parent[2]) is not None
+                and relative.suffix.casefold() in ('.dll', '.exe'))
     if parent == (directory,):
         return relative.suffix.casefold() in {
             '.dll', '.drv', '.exe', '.sys', '.ax', '.cpl', '.acm', '.ocx',
         }
     if parent == (directory, 'drivers'):
         return relative.suffix.casefold() == '.sys'
-    return (len(parent) == 4 and parent[:3] == (directory, 'driverstore', 'filerepository')
-            and '.inf_' in parent[3] and relative.suffix.casefold() in ('.dll', '.sys'))
+    if parent[:1] in (('system32',), ('syswow64',)):
+        return (len(parent) == 4 and parent[:3] == (directory, 'driverstore', 'filerepository')
+                and '.inf_' in parent[3] and relative.suffix.casefold() in ('.dll', '.sys'))
+    # Other Wine components can live outside the standard directories.
+    # Require the old distribution itself to declare this exact mapping.
+    # A matching filename or a link created by the game is insufficient.
+    if not origin.is_file():
+        return False
+    for base in (runner / 'files', runner, runner / 'dist'):
+        template = base / 'share/default_pfx/drive_c/windows' / relative
+        if (template.is_symlink() and template.parent.resolve() == template.parent
+                and template.resolve() == origin):
+            return True
+    return False
 
 
-def absent_system_module(relative, origin, selected, arch, expected):
+def absent_system_module(relative, runner, origin, selected, arch, expected):
     """Distinguish a distribution difference from an unusable replacement."""
-    if not system_module(relative, arch):
+    if not system_module(relative, arch, runner, origin):
         return False
     if origin.is_file() and pe_machine(origin) != expected:
         return False
@@ -107,8 +125,9 @@ def system_link(link, windows, runners):
     previous = link.resolve()
     if not previous.is_relative_to(runners):
         return False
-    layout = module_layout(previous.relative_to(runners).parts, link.name)
-    return bool(layout and system_module(link.relative_to(windows), layout[2]))
+    parts = previous.relative_to(runners).parts
+    layout = module_layout(parts, link.name)
+    return bool(layout and system_module(link.relative_to(windows), layout[2], runners / parts[0], previous))
 
 
 OMIT = object()
@@ -149,7 +168,7 @@ def runner_file_source(path, runners, selected_runner=None, windows=None, *, mat
             if (materialized and foreign and windows is not None
                     and path.name != 'winegstreamer.dll'
                     and (origin.is_file() or not runner.exists())
-                    and absent_system_module(path.relative_to(windows), origin, selected_runner,
+                    and absent_system_module(path.relative_to(windows), runner, origin, selected_runner,
                                              layout[2], expected)):
                 return OMIT
             if foreign and origin.is_file():
