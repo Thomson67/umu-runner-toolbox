@@ -376,7 +376,9 @@ def relative_module(link, raw, runners):
     layout = target.relative_to(runners).parts
     rules = module_rules()
     if not rules['module_layout'](layout, target.name):
-        return None
+        windows = next((p for p in link.parents if p.name == 'windows' and p.parent.name == 'drive_c'), None)
+        if not windows or not rules['optional_resource'](link.relative_to(windows), target, runners):
+            return None
     check = runners
     for part in layout:
         check = check / part

@@ -140,3 +140,35 @@ class RelativeModuleTests(unittest.TestCase):
         self.assertEqual(private.read_bytes(), (self.second / self.pe / 'kernel32.dll').read_bytes())
         self.sync(original)
         self.assertEqual(os.readlink(alias / rel), raw)
+
+    def test_alternate_font_and_matching_debug_symbols_survive_a_round_trip(self):
+        font = WIN / 'Fonts/arial.ttf'
+        symbols = DLL.with_suffix('.dll.debug')
+        for runner in (self.first, self.second):
+            folder = runner / 'files/share/wine/fonts'
+            (folder/'alt').mkdir(parents=True)
+            (folder / 'arial.ttf').write_bytes(b'OTTOdefault')
+            (folder / 'alt/arial.ttf').write_bytes(b'OTTO' + runner.name.encode())
+        (self.src / font.parent).mkdir()
+        old_font = self.first / 'files/share/wine/fonts/alt/arial.ttf'
+        old_symbols = self.original.with_suffix('.dll.debug')
+        old_symbols.write_bytes(b'only valid for the first runner')
+        for rel, target in ((DLL, self.original), (font, old_font), (symbols, old_symbols)):
+            path = self.src / rel
+            path.symlink_to(os.path.relpath(target, path.parent))
+        self.prepare()
+        self.isolate(self.runtime, self.custom, self.second, materialized=True)
+        self.assertEqual((self.runtime / font).read_bytes(), b'OTTO' + self.second.name.encode())
+        self.assertFalse(os.path.lexists(self.runtime / symbols))
+        self.assertEqual((self.runtime / DLL).read_bytes(), (self.second / self.pe / DLL.name).read_bytes())
+        self.sync()
+        self.assertTrue((self.src / symbols).samefile(old_symbols))
+        self.assertTrue((self.src / font).samefile(old_font))
+
+    def test_optional_symbols_do_not_make_other_files_optional(self):
+        bad = self.src / DLL.with_name('required.debug')
+        bad.symlink_to(self.first / self.pe / 'required.debug')
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, 'required.debug'):
+            self.isolate(self.runtime, self.custom, self.second, materialized=True)
+        self.assertTrue(bad.is_symlink())

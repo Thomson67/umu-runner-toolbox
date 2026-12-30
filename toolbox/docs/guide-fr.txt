@@ -456,6 +456,24 @@ runner démarre avec une copie de l’ancien préfixe autonome vérifié, s’il
 existe. L’original est conservé. Les sauvegardes internes évoluent ensuite
 séparément. Les liens vers des sauvegardes externes restent partagés.
 
+DIAGNOSTIQUER LES CHANGEMENTS DE RUNNER
+
+Fermez les jeux. Dans Maintenance, choisissez le diagnostic des changements
+de runner. Le premier choix compare les modèles des runners à jour. Il simule
+aussi la disparition du runner d’origine sans toucher aux fichiers installés.
+Le second choix contrôle un dossier .wine, un préfixe monté ou une archive
+.wsquashfs. Pour une archive, la Toolbox utilise des montages privés en
+lecture seule et tient compte des bouteilles standard sous
+/userdata/system/wine-bottles/windows/<runner>/<archive>.wine.
+
+Le dernier rapport se trouve dans /userdata/system/logs/umu-toolbox/runner-links.log.
+BLOCK indique un refus prévu, RISK un refus possible après désinstallation.
+FOREIGN signale un binaire issu d’un autre runner. REPLACE et OMIT indiquent
+des remplacements et omissions prévus. SKIP indique un contrôle incomplet,
+par exemple si un ancien runner utilise une intégration différente.
+Le diagnostic ne démarre pas le jeu. Il ne vérifie ni le registre ni les DLL
+installées localement. Un rapport sans alerte couvre les liens examinés.
+
 INTÉGRITÉ ET PROTECTION
 
 Les runners gérés possèdent une liste de contrôle de leurs fichiers importants.

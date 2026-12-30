@@ -386,6 +386,23 @@ from a copy of the verified legacy prefix if one exists. The original
 is kept. Internal saves then evolve independently. Links to external
 save folders remain shared.
 
+DIAGNOSE RUNNER SWITCHING
+
+Close games first. In Maintenance, choose Diagnose runner switching. The
+first option compares current runner templates and simulates removing the
+original runner without changing any installed files. The second checks a
+.wine directory, a mounted prefix or a .wsquashfs archive. For archives it
+uses private read-only mounts and includes standard bottles under
+/userdata/system/wine-bottles/windows/<runner>/<archive>.wine.
+
+The latest report is in /userdata/system/logs/umu-toolbox/runner-links.log.
+BLOCK means a predicted refusal. RISK means a possible refusal after removal.
+FOREIGN identifies a binary from another runner. REPLACE and OMIT describe
+expected substitutions and omissions. SKIP means the check is incomplete,
+for example if an older runner has a different integration. A clean report
+only covers the inspected links. This check does not launch a game, inspect
+the registry or validate local DLLs.
+
 INTEGRITY AND PROTECTION
 
 Managed runners have a manifest of important files. Diagnostics can detect

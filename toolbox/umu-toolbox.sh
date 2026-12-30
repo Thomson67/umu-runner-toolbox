@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.14.2-test3"
-INTEGRATION_VERSION="3.11.1-test3"
+TOOLBOX_VERSION="0.14.2-test4"
+INTEGRATION_VERSION="3.11.1-test4"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"
@@ -1965,6 +1965,57 @@ scan_prefix_refs() {
     msg "$(i18n cross_runner_refs)" "$(i18n cross_runner_report "$report" "$INTEGRATION_VERSION")"
 }
 
+runner_link_diagnostic() {
+    local title choice p tmp status rc=0 report="$LOG_DIR/runner-links.log"
+    local -a args=(--lang "$TOOLBOX_LANGUAGE" --runners "$CUSTOM_DIR")
+    title="$(i18n runner_links_title)"
+    choice="$(menu_choice "$title" --description "$(i18n runner_links_help)" \
+        "1" "$(i18n runner_links_templates)" \
+        "2" "$(i18n runner_links_game)" \
+        "0" "$(i18n back)")" || return
+    case "$choice" in
+        1) ;;
+        2)
+            if command -v dialog >/dev/null 2>&1; then
+                p="$(dialog --stdout --title "$(i18n runner_links_pick)" --fselect /userdata/roms/windows/ 20 86)" || return
+            else
+                p="$(input_box "$title" "$(i18n runner_links_pick)" "/userdata/roms/windows/")" || return
+            fi
+            [ -n "$p" ] || return
+            args+=(--prefix "$p") ;;
+        *) return ;;
+    esac
+
+    # Keep the last complete report visible while the next run is in progress.
+    tmp="$(mktemp "$LOG_DIR/.runner-links.XXXXXX")" || {
+        msg "$title" "$(i18n runner_links_write_error "$LOG_DIR")"
+        return
+    }
+    if command -v dialog >/dev/null 2>&1; then
+        dialog --title "$title" --infobox "$(i18n runner_links_running)" 7 82
+    else
+        printf '%s\n' "$(i18n runner_links_running)"
+    fi
+    python3 -IB "$ROOT/helpers/diagnose-runner-links.py" "${args[@]}" >"$tmp" 2>&1 || rc=$?
+    case "$rc" in
+        0) status="$(i18n runner_links_ok)" ;;
+        1) status="$(i18n runner_links_alert)" ;;
+        *) status="$(i18n runner_links_incomplete)" ;;
+    esac
+    if ! mv -fT -- "$tmp" "$report"; then
+        msg "$title" "$(i18n runner_links_write_error "$LOG_DIR")"
+        report="$tmp"
+    fi
+    log "runner_link_diagnostic rc=$rc report=$report"
+    if command -v dialog >/dev/null 2>&1; then
+        dialog --backtitle "$report" --exit-label "$(i18n back)" --title "$status" --scrollbar --textbox "$report" 26 96
+    else
+        printf '\n%s\n%s\n\n' "$status" "$report"
+        cat -- "$report"
+        pause
+    fi
+}
+
 umu_process_active() {
     # Process-only check for operations that modify runner files.
     # Stale runtime mounts without a live process are handled separately.
@@ -2960,6 +3011,7 @@ maintenance_menu() {
             "6" "$(i18n uninstall)" \
             "7" "$(i18n runtime_recovery_title)" \
             "8" "$(i18n prefix_analysis)" \
+            "9" "$(i18n runner_links_title)" \
             "0" "$(i18n back)")" || return
         case "$choice" in
             1) verify_install ;;
@@ -2970,6 +3022,7 @@ maintenance_menu() {
             6) uninstall_menu ;;
             7) runtime_recovery_menu ;;
             8) scan_prefix_refs ;;
+            9) runner_link_diagnostic ;;
             0|"") return ;;
         esac
     done
