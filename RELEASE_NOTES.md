@@ -1,27 +1,35 @@
 ## Français
 
-**UMU Runner Toolbox v0.14.1 · intégration 3.11.0**
+**UMU Runner Toolbox v0.14.2 · intégration 3.11.1**
 
-La Toolbox reconnaît désormais l’[image officielle Batocera 44 Xorg](https://mirrors.o2switch.fr/batocera/x86_64/stable/44/) du 16/11/2026 à 12:25 (`x86_64`, Linux 7.2.8) pour les jeux configurés avec Artitux ou LinUwUx. Cette image pouvait afficher « Aucun lot Artitux compatible avec cette machine » avant le lancement.
+Cette version corrige des refus de lancement lors d’un changement de runner, notamment sur Street Fighter 6. Les préfixes et archives peuvent encore contenir des liens vers un runner utilisé sur un autre PC ou désinstallé depuis.
 
-- **Mise à jour.** Fermez les jeux UMU puis mettez à jour la Toolbox. Vous pouvez conserver votre runner, votre archive et votre fichier `autorun.cmd`.
-- **Conditions.** Processeur AMD compatible x86-64-v3 avec SVM activé. La Toolbox contrôle l’empreinte du noyau et le niveau CPU avant de charger les modules v44 existants.
-- **Validation.** Les CRC des 68 symboles requis par `artitux_kmod` et des 29 symboles requis par `cpuid_fault_emulation` correspondent au noyau officiel. Le lancement et la restauration de KVM sur cette image restent à confirmer sur machine.
+- Le lanceur vérifie les modules 32 et 64 bits selon leur emplacement réel, y compris les composants d’impression 32 bits de `System32/spool`. Il prend aussi en charge les liens relatifs, les modules .NET, DXVK, VKD3D, NVAPI et ICU, les polices alternatives et les fichiers de débogage facultatifs.
+- Si le runner choisi ne fournit plus un module système reconnu, la Toolbox peut l’écarter temporairement après vérification. Elle préserve les modifications du jeu et rétablit les liens inchangés. Les contrôles restent actifs en cas de fichier invalide ou d’architecture incompatible.
+- La sélection automatique, les lancements directs et les opérations de maintenance bénéficient de ces protections. La Toolbox peut rétablir les liens après une interruption.
+- Les jeux homonymes utilisent des dossiers de travail distincts quand leur chemin est identifiable. Pour les exécutables autonomes, chaque runner peut reprendre une copie de l’ancien préfixe vérifié. Les sauvegardes internes évoluent ensuite séparément. Les liens vers les sauvegardes externes restent partagés.
 
-**Précautions.** Fermez les machines virtuelles avant de jouer. Ces modes libèrent temporairement KVM et chargent des modules externes dans le noyau. Une défaillance peut bloquer Batocera ou interrompre les écritures. Si KVM ne revient pas après la fermeture du jeu, redémarrez Batocera.
+**Nouveau diagnostic** — Dans **Maintenance → Diagnostiquer les changements de runner**, comparez les modèles des runners ou vérifiez un jeu sans le démarrer. Pour une archive `.wsquashfs`, le diagnostic tient compte des bouteilles standard de chaque runner en lecture seule. Le rapport se trouve dans `/userdata/system/logs/umu-toolbox/runner-links.log`.
 
-[Images prises en charge et résultats des essais](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.1/toolbox/artitux/README.md)
+**Mise à jour** — Fermez les jeux Windows puis utilisez la mise à jour de la Toolbox ou la commande ci-dessous. L’installateur sauvegarde la Toolbox précédente, conserve sa configuration et synchronise les runners gérés éligibles. Gardez vos bouteilles, vos archives et vos fichiers `autorun.cmd`.
 
 ## English
 
-**UMU Runner Toolbox v0.14.1 · integration 3.11.0**
+**UMU Runner Toolbox v0.14.2 · integration 3.11.1**
 
-The Toolbox now recognizes the [official Batocera 44 Xorg image](https://mirrors.o2switch.fr/batocera/x86_64/stable/44/) dated 2026/11/16 12:25 (`x86_64`, Linux 7.2.8) for games configured with Artitux or LinUwUx. The compatibility check could previously stop these games before launch.
+This release fixes launch failures after switching runners, including a case affecting Street Fighter 6. A prefix or archive can still refer to a runner installed on another PC or removed since the game was packaged.
 
-- **Update.** Close UMU games and update the Toolbox. Keep your runner, game archive and `autorun.cmd`.
-- **Requirements.** An AMD CPU with x86-64-v3 support and SVM enabled. The Toolbox checks the kernel hash and CPU capabilities before loading the existing v44 modules.
-- **Verification.** All 68 symbol CRCs for `artitux_kmod` and all 29 for `cpuid_fault_emulation` match the official kernel. Game launch and KVM restoration on this image still need hardware testing.
+- The launcher checks module architecture by location, including 32-bit printing components in `System32/spool`. It also handles relative links, .NET, DXVK, VKD3D, NVAPI and ICU modules, alternative fonts and optional debug files.
+- When the selected runner lacks a recognized system module, the Toolbox can temporarily set it aside after verification. It preserves local changes and restores unchanged links. Invalid replacements and architecture mismatches still stop preparation.
+- Automatic selection, direct launches and maintenance calls benefit from these checks. The Toolbox can restore links after an interruption.
+- Games with identical names get distinct working directories when their paths are available. For standalone executables, each runner can import a copy of the verified legacy prefix. Internal saves then evolve independently. External save links remain shared.
 
-**Precautions.** Close virtual machines before playing. These modes temporarily release KVM and load external kernel modules. A fault can freeze Batocera or interrupt writes. Restart Batocera if KVM fails to return after the game closes.
+**New diagnostic** — Open **Maintenance → Diagnose runner switching** to compare runner templates or check a game without launching it. For `.wsquashfs` archives the check includes each standard runner bottle in a read-only view. Find the report in `/userdata/system/logs/umu-toolbox/runner-links.log`.
 
-[Supported images and test results](https://github.com/Thomson67/umu-runner-toolbox/blob/v0.14.1/toolbox/artitux/README.md)
+**Updating** — Close Windows games and update through the Toolbox or run the command below. The installer backs up the previous Toolbox, keeps its configuration and synchronizes eligible managed runners. Keep your bottles, archives and `autorun.cmd` files.
+
+## Installation
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/main/install.sh | bash
+```

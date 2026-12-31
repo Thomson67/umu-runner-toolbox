@@ -6,27 +6,17 @@ New to UMU? Start with the user guide, also available offline in the Toolbox’s
 
 **UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
 
-**[Stable release v0.14.1](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.1)** · Runner integration **3.11.0** · [Installation](#installation)
+**[Stable release v0.14.2](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.2)** · Runner integration **3.11.1** · [Installation](#installation)
 
-## Runner switching test · v0.14.2-test4 · integration 3.11.1-test4
+## Changes in v0.14.2
 
-Close all Windows games before installing this branch.
+**Switching runners.** The launcher can start games such as Street Fighter 6 when a Wine prefix or archive still points to an older runner. It checks each module against the selected runner, including 32-bit print components under `System32/spool`, .NET, graphics and ICU libraries. It also handles relative links, alternative fonts and optional debug files. Invalid replacements and real architecture mismatches still stop preparation.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-runner-switch/install.sh | UMU_INSTALL_CHANNEL=test-runner-switch bash
-```
+**Preserving your prefix.** Modules missing from the selected runner can be set aside temporarily after verification. The launcher restores unchanged links, keeps local edits and records temporary changes for recovery after interrupted maintenance or direct launches. Games with identical names use separate working directories when their paths are available. Standalone executables get separate prefixes per runner. Each runner can import a verified legacy prefix once. Internal saves then evolve independently and external save links remain shared.
 
-Test 4 fixes a false architecture mismatch when a game carries Wine printing links from a different runner. The launcher now checks the print environment under `System32/spool` to distinguish `w32x86` and `x64`. It can resolve the standard `wineps.drv` and `winprint.dll` links even if the original runner is gone. Keep your existing game archive and bottle.
+**Checking a game before launch.** Open **Maintenance → Diagnose runner switching** to compare installed runner templates or check a `.wine` prefix or `.wsquashfs` archive. The diagnostic can simulate removing the original runner and examines standard per-runner bottles in private, read-only views. It writes the report to `/userdata/system/logs/umu-toolbox/runner-links.log`.
 
-Use **Maintenance → Diagnose runner switching** to compare installed runner templates, including a simulation of removing the original runner. Choose a game to check a .wine prefix or a .wsquashfs archive with each standard per-runner bottle in a private, read-only view. The report is saved to `/userdata/system/logs/umu-toolbox/runner-links.log`. Test 4 also checks the old and new graphics and ICU layouts, alternative fonts and optional debug links. This test does not run the game.
-
-A Wine system link left by runner A can now be omitted from runner B’s working copy when B has a valid library for that architecture and supplies no matching module. The launcher checks the library and default prefix before changing the copy. Invalid replacements still stop launch. The return copy preserves omitted links and unchanged system links for the next runner. Changes to ordinary files, saves and settings still synchronize.
-
-Test 3 covers versioned .NET Framework directories, relative links, retired media DLLs, declared Wine aliases, graphics modules and links left by uninstalled runners. Automatic runner selection preserves recognized UMU links until the launcher knows which runner to use. Direct prefixes and maintenance calls use a recoverable record of temporary link changes. A mismatched architecture stops preparation before files are detached.
-
-Working directories now use the game path when available to distinguish same-name games. Standalone executables get separate compatdata per runner. Each runner can import a verified legacy prefix once. The original stays in place. Subsequent internal saves are independent, and external save links remain shared.
-
-Try A → B → A on the same game. For materialized .wine and compressed prefixes, check the new runner logs for `prefix_omitted_modules=` and `wine_persistence_result=success`. For direct bottles and maintenance calls that needed temporary changes, check `prefix_session_links=` and `prefix_session_restored=`.
+Close Windows games before updating. You can keep your existing runners, archives, bottles and `autorun.cmd` files.
 
 ## Changes in v0.14.1
 
