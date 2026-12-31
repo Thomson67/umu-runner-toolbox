@@ -133,14 +133,31 @@ def shutdown(proc):
     raise RuntimeError("Processus de la session encore présents")
 
 
+class HostDiagnostic(RuntimeError):
+    """Keep the short dialog separate from the runner's detailed report."""
+    def __init__(self, message, *, alternatives=(), **details):
+        super().__init__(message)
+        self.details = details
+        self.alternatives = alternatives
+
+
+def read_host_info(path, label):
+    try:
+        return path.read_text()
+    except (OSError, UnicodeError) as error:
+        raise HostDiagnostic(f"Impossible de lire {label} ({path}).",
+                             reason="host_read_error", path=str(path), error=str(error)) from error
+
+
 def identify_host():
     metadata = Path('/usr/share/batocera')
-    cpu = Path('/proc/cpuinfo').read_text().split('\n\n')[0]
+    cpu = read_host_info(Path('/proc/cpuinfo'), "les informations du processeur").split('\n\n')[0]
     fields = dict((k.strip(),v.strip()) for k,v in
                   (line.split(':',1) for line in cpu.splitlines() if ':' in line))
-    return dict(version=(metadata/'batocera.version').read_text().strip(),
-                arch=(metadata/'batocera.arch').read_text().strip(),
+    return dict(version=read_host_info(metadata/'batocera.version', "la version de Batocera").strip(),
+                arch=read_host_info(metadata/'batocera.arch', "l’architecture de Batocera").strip(),
                 machine=platform.machine(), kernel=platform.release(),
+                model=fields.get('model name') or None,
                 vendor=fields.get('vendor_id','inconnu'), flags=fields.get('flags','').split())
 
 
@@ -158,10 +175,64 @@ def check_additional_image(image, required_arch):
     raise RuntimeError(f"La glibc ne confirme pas le niveau CPU {required_arch} requis pour ce lot.")
 
 
+def host_mismatch(host, examined):
+    """Explain a refusal only. Never combine fields from different images."""
+    labels = {'version': 'Version de Batocera', 'arch': 'Architecture de l’image',
+              'kernel': 'Noyau Linux', 'machine': 'Architecture machine', 'vendor': 'Fabricant CPU'}
+    actual = {key: host[key] for key in labels}
+    actual['model'] = host.get('model')
+    if not examined:
+        return HostDiagnostic("Aucun lot Artitux disponible.\nAucun profil compat.json trouvé.",
+                              reason='no_profiles', detected=actual)
+
+    flags = {}
+    profiles = []
+    for path, spec in examined:
+        flag = spec['flag']
+        flags[flag] = flag in host['flags'] if host['flags'] else None
+        for image in [spec, *spec.get('additional_images', [])]:
+            expected = {key: spec[key] for key in ('kernel', 'machine', 'vendor')}
+            expected.update(version=image['version'], arch=image['arch'])
+            failed = [key for key in labels if expected[key] != actual[key]]
+            if not flags[flag]:
+                failed.append(flag)
+            profiles.append(dict(bundle=Path(path).name, expected=expected, flag=flag, failed=failed))
+
+    # Prefer the exact Batocera build, even if a different image matches more CPU fields.
+    def distance(profile):
+        expected = profile['expected']
+        return (expected['version'] != actual['version'],
+                expected['version'].partition(' ')[0] != actual['version'].partition(' ')[0],
+                len(profile['failed']), expected['arch'] != actual['arch'])
+
+    profiles.sort(key=distance)
+    reference = profiles[0]
+    lines = ["Aucun lot Artitux ne correspond aux informations détectées.",
+             actual['model'] or "Modèle du processeur non renseigné."]
+    # A different build's kernel or architecture is not a requirement for this one.
+    failures = ['version'] if 'version' in reference['failed'] else reference['failed']
+    for key in failures:
+        if key == 'version':
+            lines.append(f"Aucun profil installé pour Batocera {actual[key]}."
+                         if actual[key] else "Version de Batocera non renseignée.")
+        elif key == reference['flag']:
+            feature = 'AMD-V (SVM)' if key == 'svm' else key.upper()
+            if flags[key] is None:
+                lines.append(f"{feature} non vérifiable. Liste des fonctions CPU indisponible.")
+            else:
+                lines.append(f"Linux ne signale pas {feature} dans /proc/cpuinfo.")
+        else:
+            found = actual[key] or 'non renseigné'
+            lines.append(f"{labels[key]} — {found} (attendu {reference['expected'][key]})")
+    return HostDiagnostic('\n'.join(lines), reason='no_matching_profile',
+                          detected=actual, flags=flags, reference=reference,
+                          alternatives=profiles[1:])
+
+
 def select_bundle(host, manifests):
-    description = (f"Batocera {host['version']} · {host['arch']} · Linux {host['kernel']}"
-                   f" · {host['machine']} · {host['vendor']}")
+    examined = []
     for path, spec in manifests:
+        examined.append((path, spec))
         if any(spec[key] != host[key] for key in ('kernel', 'machine', 'vendor')):
             continue
         if spec['flag'] not in host['flags']:
@@ -172,14 +243,29 @@ def select_bundle(host, manifests):
             if image['version'] == host['version'] and image['arch'] == host['arch']:
                 check_additional_image(image, spec['arch'])
                 return path, spec
-    raise RuntimeError(f"Aucun lot Artitux compatible avec cette machine.\n{description}\n"
-                       "Vérifie la version de Batocera, la cible CPU et la disponibilité de SVM.")
+    raise host_mismatch(host, examined)
+
+
+def read_manifest(path):
+    try:
+        spec = json.loads(path.read_text())
+        if not isinstance(spec, dict):
+            raise ValueError("Objet JSON attendu")
+        return spec
+    except (OSError, ValueError) as error:
+        raise HostDiagnostic(f"Profil Artitux illisible ou invalide.\n{path}",
+                             reason='manifest_error', path=str(path), error=str(error)) from error
 
 
 def modules_for_host():
-    manifests = ((p.parent, json.loads(p.read_text()))
+    manifests = ((p.parent, read_manifest(p))
                  for p in sorted((HERE/'modules').glob('*/compat.json')))
-    base, spec = select_bundle(identify_host(), manifests)
+    host = identify_host()
+    try:
+        base, spec = select_bundle(host, manifests)
+    except KeyError as error:
+        raise HostDiagnostic(f"Profil compat.json incomplet. Champ manquant — {error.args[0]}",
+                             reason='manifest_error', missing_key=error.args[0]) from error
     for name in MODULE_NAMES:
         path = base/(name+'.ko')
         if hashlib.sha256(path.read_bytes()).hexdigest() != spec['sha256'][name]:
@@ -194,6 +280,12 @@ def notify_failure(error):
     title = 'UMU Runner Toolbox — Artitux'
     message = str(error)
     print(f'{title} : {message}', file=sys.stderr, flush=True)
+    if isinstance(error, HostDiagnostic):
+        print('umu_host_check=' + json.dumps(error.details, ensure_ascii=False),
+              file=sys.stderr, flush=True)
+        for profile in error.alternatives:
+            print('umu_host_alternative=' + json.dumps(profile, ensure_ascii=False),
+                  file=sys.stderr, flush=True)
     env = dict(os.environ)
     env.setdefault('DISPLAY', ':0')
     commands = [

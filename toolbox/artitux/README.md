@@ -38,6 +38,14 @@ Pour un jeu qui demande VBS.cmd, utiliser `ENV=UMU_ARTITUX=1 ARTITUX_VBS20=1` et
 
 [Documentation Artitux v1.1.4](https://github.com/Lumice/artitux/blob/v1.1.4/docs/vbs-2.0.md)
 
+## Diagnostic matériel
+
+Si aucun profil ne correspond, la fenêtre indique le processeur détecté et les critères en échec pour la version exacte de Batocera. Si cette version n’a aucun profil installé, la fenêtre le précise. Le nom commercial du processeur est informatif.
+
+Dans `/userdata/system/logs/umu-runner/runner-*.log`, la ligne `umu_host_check=` contient le diagnostic au format JSON. Pour un refus de compatibilité, `detected` décrit la machine, `reference.expected` indique les valeurs du profil comparé et `reference.failed` liste les écarts. Les lignes `umu_host_alternative=` décrivent les autres profils. Quand la version exacte manque, la référence sert uniquement à la comparaison.
+
+Pour `flags.svm`, `true` signifie que Linux signale SVM, `false` que la liste des fonctions du CPU ne contient pas SVM et `null` que la liste est indisponible. Ces informations ne suffisent pas à déterminer le réglage du BIOS.
+
 ## Diagnostic LinUwUx
 
 Avec `UMU_LINUWUX=1`, ajouter `LINUWUX_DEBUG=1` à la ligne `ENV=` pour un essai. Le journal UMU indique le chemin du fichier sous `linuwux_log=`. Le compte du jeu écrit les traces dans son dossier personnel et le fichier reste consultable après la fermeture. Retirer `LINUWUX_DEBUG=1` une fois le diagnostic terminé.

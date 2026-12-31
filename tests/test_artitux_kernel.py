@@ -1,7 +1,10 @@
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +13,113 @@ path = Path(__file__).resolve().parents[1]/'toolbox/artitux/session.py'
 spec = importlib.util.spec_from_file_location('artitux',path)
 session = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(session)
+
+
+class HostDiagnosticTest(unittest.TestCase):
+    def setUp(self):
+        self.host = dict(version='44 2026/11/16 19:17', kernel='7.2.8', arch='x86-64-v3',
+                         machine='x86_64', vendor='AuthenticAMD', flags=['avx2', 'svm'],
+                         model='AMD Ryzen 7 5700X 8-Core Processor')
+        self.manifests = [(p.parent, json.loads(p.read_text()))
+                          for p in sorted((session.HERE/'modules').glob('*/compat.json'))]
+
+    def refusal(self, **changes):
+        with self.assertRaises(session.HostDiagnostic) as caught:
+            session.select_bundle({**self.host, **changes}, self.manifests)
+        return caught.exception
+
+    def test_only_svm_missing_in_dialog_and_log(self):
+        log = io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(sys, 'argv', ['session.py', '--check-host']))
+            stack.enter_context(patch.object(session, 'identify_host',
+                                            return_value={**self.host, 'flags': ['avx2']}))
+            stack.enter_context(patch.object(session.shutil, 'which', return_value='/usr/bin/yad'))
+            dialog = stack.enter_context(patch.object(session.sp, 'run'))
+            dialog.return_value.returncode = 0
+            stack.enter_context(redirect_stderr(log))
+            self.assertEqual(session.main(), 78)
+        message = dialog.call_args.args[0][-1]
+        self.assertIn('5700X', message)
+        self.assertIn('Linux ne signale pas AMD-V (SVM)', message)
+        for unrelated in ('BIOS', 'Noyau', '43.1', 'umu_host_check='):
+            self.assertNotIn(unrelated, message)
+        self.assertIn(message, log.getvalue())
+        self.assertNotIn('avx2', log.getvalue())
+        rows = [line.split('=', 1) for line in log.getvalue().splitlines() if line.startswith('umu_host_')]
+        self.assertEqual(rows[0][0], 'umu_host_check')
+        report = json.loads(rows[0][1])
+        self.assertEqual(report['detected']['model'], self.host['model'])
+        self.assertEqual(report['reference']['expected']['version'], self.host['version'])
+        self.assertEqual(report['reference']['failed'], ['svm'])
+        self.assertIs(report['flags']['svm'], False)
+        self.assertTrue(any(key == 'umu_host_alternative' and
+                            json.loads(value)['expected']['version'].startswith('43.1 ')
+                            for key, value in rows))
+
+    def test_cpu_model_is_informational(self):
+        for model in ('AMD Ryzen 7 5700X', 'AMD Ryzen 7 5800X', None):
+            with self.subTest(model=model):
+                _, profile = session.select_bundle({**self.host, 'model': model}, self.manifests)
+                self.assertEqual(profile['version'], self.host['version'])
+
+    def test_missing_flags_are_unknown(self):
+        with patch.object(Path, 'read_text', side_effect=[
+                'vendor_id : AuthenticAMD\nmodel name : AMD Ryzen 7 5700X\n',
+                self.host['version'], self.host['arch']]):
+            host = session.identify_host()
+        self.assertEqual(host['model'], 'AMD Ryzen 7 5700X')
+        error = self.refusal(flags=host['flags'])
+        self.assertIsNone(error.details['flags']['svm'])
+        self.assertIn('non vérifiable', str(error))
+        self.assertNotIn('ne signale pas', str(error))
+
+    def test_cpu_info_read_error(self):
+        with patch.object(Path, 'read_text', side_effect=PermissionError('denied')):
+            with self.assertRaisesRegex(session.HostDiagnostic, '/proc/cpuinfo') as caught:
+                session.identify_host()
+        self.assertEqual(caught.exception.details['reason'], 'host_read_error')
+
+    def test_all_discrepancies_for_one_image(self):
+        error = self.refusal(arch='x86_64', kernel='7.2.9', machine='i686', vendor='GenuineIntel')
+        reference = error.details['reference']
+        self.assertEqual(reference['failed'], ['arch', 'kernel', 'machine', 'vendor'])
+        self.assertEqual(reference['expected']['arch'], 'x86-64-v3')
+        for value in ('7.2.9', '7.2.8', 'x86-64-v3', 'i686', 'GenuineIntel', 'AuthenticAMD'):
+            self.assertIn(value, str(error))
+        self.assertNotIn('SVM', str(error))
+        self.assertIs(error.details['flags']['svm'], True)
+
+    def test_exact_xorg_profile(self):
+        error = self.refusal(version='44 2026/11/16 12:25', arch='x86_64', flags=['avx2'])
+        self.assertEqual(error.details['reference']['failed'], ['svm'])
+        self.assertNotIn('19:17', str(error))
+
+    def test_missing_version_and_empty_installation(self):
+        self.manifests = [(p, m) for p, m in self.manifests if m['version'].startswith('43.1 ')]
+        error = self.refusal()
+        self.assertIn('Aucun profil installé pour Batocera 44', str(error))
+        self.assertNotIn('SVM', str(error))
+        self.assertNotIn('Noyau', str(error))
+        self.assertNotIn('6.18.16', str(error))
+        self.assertIn('version', error.details['reference']['failed'])
+        self.manifests = []
+        error = self.refusal()
+        self.assertEqual(error.details['reason'], 'no_profiles')
+        self.assertIn('compat.json', str(error))
+
+    def test_broken_manifest(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'modules/v44/compat.json'
+            path.parent.mkdir(parents=True)
+            with patch.object(session, 'HERE', Path(work)), \
+                    patch.object(session, 'identify_host', return_value=self.host):
+                for content, message in [('{', 'v44/compat.json'), ('null', 'v44/compat.json'),
+                                         ('{}', 'Champ manquant — kernel')]:
+                    path.write_text(content)
+                    with self.subTest(content=content), self.assertRaisesRegex(session.HostDiagnostic, message) as caught:
+                        session.modules_for_host()
+                    self.assertEqual(caught.exception.details['reason'], 'manifest_error')
 
 
 class SessionTest(unittest.TestCase):
@@ -57,7 +167,6 @@ class SessionTest(unittest.TestCase):
 
     def test_select_bundled_kernels(self):
         import hashlib
-        import json
         manifests = [(path.parent, json.loads(path.read_text()))
                      for path in (session.HERE/'modules').glob('*/compat.json')]
         for version, kernel in [('44 2026/11/16 19:17', '7.2.8'),
@@ -84,7 +193,6 @@ class SessionTest(unittest.TestCase):
 
     def check_xorg_image(self, version, release, expected_sha256):
         import hashlib
-        import json
         directory = session.HERE / 'modules' / f'v{version.split()[0]}-{release}-x86-64-v3'
         bundle = json.loads((directory / 'compat.json').read_text())
         host = dict(version=version, kernel=release, arch='x86_64',
@@ -138,7 +246,6 @@ class SessionTest(unittest.TestCase):
                     session.select_bundle(other, [(modules, bundle)])
 
     def test_incompatible_popup_before_kernel_setup(self):
-        import sys
         with patch.object(sys,'argv',['session.py','--check-host']), patch.object(session,'modules_for_host',side_effect=RuntimeError('CPU incompatible')), patch.object(session.shutil,'which',return_value='/usr/bin/yad'), patch.object(session.sp,'run') as command, patch.object(session,'kernel') as kernel:
             command.return_value.returncode = 0
             self.assertEqual(session.main(),78)
