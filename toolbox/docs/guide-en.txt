@@ -1,11 +1,11 @@
 @@start|Getting started: install a runner and play
 YOUR FIRST LAUNCH
 
-The Toolbox prepares Proton runners for UMU on Batocera. Afterwards, start
+The Toolbox prepares Wine and Proton runners for UMU on Batocera. Start
 your Windows game from EmulationStation as usual. The Toolbox can be closed.
 
 1. Open Ports > UMU Runner Toolbox.
-2. Choose Install a runner, a family and a version. GE-Proton is the general
+2. Choose Install a UMU runner, a family and a version. GE-Proton is the general
    starting point offered by the menu.
 3. Wait for download and preparation to finish.
 4. Open your Windows game's advanced options in EmulationStation and select
@@ -26,7 +26,7 @@ Wine lets Windows programs run on Linux.
 Proton combines Wine with gaming components, including graphics translation.
 It is not an installation of Windows.
 A runner is the Wine/Proton version selected to launch a game.
-UMU runs Proton outside Steam with its intended Linux environment.
+UMU runs Wine or Proton outside Steam in a dedicated Linux environment.
 The Steam Runtime supplies Linux libraries; it is not the Steam client.
 You do not need to open Steam to launch your Batocera game through UMU.
 
@@ -39,7 +39,7 @@ reduce repeated compilation on subsequent launches.
 
 UMU Runner Toolbox manages runners and their integration. Ultimate Wine
 Toolbox is a separate project for preparing, modifying and compressing games.
-@@runners|Five runner families: which one should I choose?
+@@runners|Choose from seven runner families
 CHOOSING A RUNNER
 
 GE-Proton: the menu's general-purpose starting point, with compatibility
@@ -59,6 +59,10 @@ your drivers and display. Selecting a runner does not enable everything.
 DW-Proton: a community alternative with its own changes, useful when testing
 another combination for a difficult game.
 
+Wine Vanilla and Wine TKG
+Kron4ek builds both families. Each has its own graphics DLLs. See
+“Try Wine Vanilla and TKG” for an example using Wine 11.18.
+
 A practical approach:
 - Keep a runner that already works.
 - Test alternatives to address a specific problem.
@@ -75,10 +79,65 @@ https://github.com/Weather-OS/GDK-Proton
 https://github.com/CachyOS/proton-cachyos
 https://github.com/BananaWorks07/Proton
 https://github.com/dawn-winery/dwproton-mirror
+https://github.com/Kron4ek/Wine-Builds/releases
+@@wine|Try Wine Vanilla and TKG
+Wine Vanilla uses WineHQ sources built by Kron4ek. Wine TKG adds patches
+from the TKG project. Both families use UMU 1.4.0 or later and Steam
+Runtime 4. Each runner is independent of other Proton installations.
+ProtonFixes and Proton-specific options do not apply.
+
+These families are available on the test-wine branch from version
+0.15.0-test1. Close Windows games and back up your test game's prefix
+and saves. To install this test build, run the command below as root on
+Batocera x86-64.
+
+curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-wine/install.sh | UMU_INSTALL_CHANNEL=test-wine bash
+
+Open Ports > UMU Runner Toolbox > Install a UMU runner, choose Wine Vanilla
+and select 11.18. In the game's advanced options in EmulationStation,
+choose Wine-Vanilla-11.18-UMU. Test launching, saving, exiting with
+Hotkey + Start and loading the save after restarting.
+
+You can also browse both catalogs and install 11.18 from a terminal.
+
+cd /userdata/system/umu/toolbox
+./umu-toolbox.sh --list-wine vanilla
+./umu-toolbox.sh --list-wine tkg
+./umu-toolbox.sh --install-runner Wine-Vanilla-11.18-UMU
+
+For other versions use the exact name from the third column.
+The catalog checks all pages of Kron4ek releases and caches results for
+one hour. When both builds are available, the default is WoW64. Choose
+11.18-amd64 to install the classic build alongside 11.18. Classic builds may need 32-bit
+Linux libraries. Archives named staging-tkg belong to TKG. Standalone
+Staging releases are excluded.
+
+The menu asks for separate consent if the publisher provides no SHA-256
+for a Wine archive. The CLI rejects such archives unless you explicitly add
+--allow-legacy to the install command. Size and structure checks alone
+cannot verify the contents.
+
+The Toolbox selects DXVK according to the Wine version.
+
+- Wine 10.1 and later use the latest stable DXVK at installation time.
+- Wine 8.0 through 10.0 use DXVK 2.6.2.
+- Wine 7.1 through 7.x use DXVK 2.3.1.
+- Earlier Wine versions use DXVK 1.10.3 with VKD3D-Proton disabled.
+
+Each runner has its own graphics files. The launcher temporarily links the
+DLLs into the prefix and honors explicit WINEDLLOVERRIDES settings.
+It restores previous files after Wine exits. To compare behavior without
+the bundled DLLs, add UMU_WINE_GRAPHICS=0 to the game's existing ENV= line
+in autorun.cmd. Remove it to use the bundled DLLs again.
+
+Vulkan drivers, installed libraries and game versions affect compatibility.
+Check the [umu-wine] lines in the latest log under
+/userdata/system/logs/umu-runner/. If a Wine runner loses its integrity
+reference, remove and reinstall that runner from the menu.
 @@menus|A tour of the menus
 WHAT EACH MENU DOES
 
-Install a runner: choose a family and version. The Toolbox downloads,
+Install a UMU runner: choose a family and version. The Toolbox downloads,
 checks and prepares it. Versions are installed separately.
 
 Delete a runner: frees its space without deleting games or their saves.
@@ -313,7 +372,7 @@ formats. Seeing C:\game does not by itself require enabling direct mode.
 @@cpuaffinity|Per-game CPU affinity
 
 Available with UMU integration 3.10.18 and later. The Batocera wrapper
-sets Linux CPU affinity just before starting UMU and Proton. The launched
+sets Linux CPU affinity just before starting UMU and the selected runner. The launched
 processes inherit this mask. It selects which logical CPUs can run the game.
 
 In the game’s autorun.cmd, create the following line if ENV= is missing.

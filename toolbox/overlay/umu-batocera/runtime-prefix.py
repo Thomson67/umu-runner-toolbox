@@ -209,9 +209,11 @@ def source_identity(source, runner='', mode='0', lowerdir=''):
         runner_identity = None
         if runner:
             root = Path(runner).resolve(strict=True)
-            runner_identity = [str(root), [file_identity(root / name) for name in
-                ('proton', 'version', 'toolmanifest.vdf', 'umu-batocera/runtime-prefix.py',
-                 'umu-batocera/prefix-copy.py', 'umu-batocera/direct-save.py')
+            components = ('proton', 'version', 'toolmanifest.vdf', 'umu-batocera/runtime-prefix.py',
+                          'umu-batocera/prefix-copy.py', 'umu-batocera/direct-save.py')
+            if (root / 'wine-components.json').is_file():
+                components += ('wine-components.json', 'umu-batocera/wine-entry.py')
+            runner_identity = [str(root), [file_identity(root / name) for name in components
                 if (root / name).is_file()]]
         payload = [generation, registry, runner_identity, str(mode)]
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

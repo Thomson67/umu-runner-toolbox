@@ -4,9 +4,43 @@
 
 New to UMU? Start with the user guide, also available offline in the Toolbox’s **Documentation / About** menu.
 
-**UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton + UMU** runners on Batocera.
+**UMU Runner Toolbox** is a community tool for installing, managing, validating, updating and sharing **GE-Proton / GDK-Proton / CachyOS Proton / Proton-EM / DW-Proton / Wine Vanilla / Wine TKG + UMU** runners on Batocera.
 
 **[Stable release v0.14.2](https://github.com/Thomson67/umu-runner-toolbox/releases/tag/v0.14.2)** · Runner integration **3.11.1** · [Installation](#installation)
+
+## Testing Wine Vanilla and TKG
+
+**Branch `test-wine` · Toolbox 0.15.0-test1 · Integration 3.12.0-test1**
+
+Close Windows games and back up your test game's prefix and saves. On Batocera x86-64, run the following as root to install the test branch and Wine Vanilla 11.18.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Thomson67/umu-runner-toolbox/test-wine/install.sh | UMU_INSTALL_CHANNEL=test-wine bash &&
+  /userdata/system/umu/toolbox/umu-toolbox.sh --install-runner Wine-Vanilla-11.18-UMU
+```
+
+Select **Wine-Vanilla-11.18-UMU** in the game's advanced options in EmulationStation. Check launch, save, exit with Hotkey + Start and relaunch. Check the newest log in `/userdata/system/logs/umu-runner/` for `[umu-wine]` and the graphics versions. A game can still require different versions, Vulkan features or driver support.
+
+To install another version, open **Ports → UMU Runner Toolbox → Install a UMU runner** and choose **Wine Vanilla** or **Wine TKG**. To browse both catalogs over SSH, run these commands.
+
+```bash
+cd /userdata/system/umu/toolbox
+./umu-toolbox.sh --list-wine vanilla
+./umu-toolbox.sh --list-wine tkg
+```
+
+The third column gives the exact name for `--install-runner`. The catalog reads all pages of [Kron4ek releases](https://github.com/Kron4ek/Wine-Builds/releases) and caches them for one hour. When both builds are available, the default uses WoW64. To install the classic build alongside it, choose e.g. `Wine-Vanilla-11.18-amd64-UMU`. Classic builds can require 32-bit Linux libraries. The TKG family includes archives named `staging-tkg`. Standalone Staging releases are excluded. When no upstream SHA-256 is available for a Wine archive, the menu asks for separate consent. The CLI refuses these archives unless you explicitly add `--allow-legacy`. Size and structure checks alone cannot verify the archive contents.
+
+Each Wine runner uses umu-launcher 1.4.0 or later and Steam Runtime 4, with its own Wine, [DXVK](https://github.com/doitsujin/dxvk) and [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton) files. The Toolbox retains its prefix management, save handling, logs and exit synchronization. ProtonFixes and Proton-specific settings are unavailable in these two families.
+
+| Wine version | DXVK at installation | VKD3D-Proton at launch |
+|---|---|---|
+| 10.1 or later | Latest stable | Enabled |
+| 8.0 through 10.0 | 2.6.2 | Enabled |
+| 7.1 through 7.x | 2.3.1 | Enabled |
+| Earlier than 7.1 | 1.10.3 | Disabled |
+
+The Wine launcher temporarily links graphics DLLs into the prefix and restores previous files after Wine exits. Existing DLL override choices take precedence. To test without the Toolbox graphics layer, add `UMU_WINE_GRAPHICS=0` to the game's existing `ENV=` line in `autorun.cmd`. Remove that flag to restore the usual behavior. A missing Wine integrity reference requires reinstalling the runner. Validation cannot recreate it from unverified files.
 
 ## Changes in v0.14.2
 
@@ -94,7 +128,7 @@ requiring a reboot. This does not automatically dismantle unrelated gameview
 or overlay mounts. Automated regression tests model kernel mount tables;
 end-to-end verification of 3.10.17 on Batocera remains required.
 
-It is designed to make UMU-based Proton runners easy to use from Batocera while keeping the existing Batocera Wine environment isolated. Standard Batocera runners, Wine-TKG and Kron4ek runners are not modified.
+It is designed to make UMU-based Wine and Proton runners easy to use from Batocera while keeping the existing Batocera Wine environment isolated. Standard Batocera runners, Wine-TKG and Kron4ek runners are not modified.
 
 ## Sony controllers: recommended GE-Proton version
 
@@ -102,7 +136,7 @@ For DualShock 4 and DualSense, **GE-Proton 11-8 or newer is recommended**. Start
 
 ## Features
 
-- Install and safely remove GE-Proton-UMU, GDK-Proton-UMU, CachyOS Proton UMU, Proton-EM-UMU and DW-Proton-UMU runners.
+- Install and safely remove GE-Proton-UMU, GDK-Proton-UMU, CachyOS Proton UMU, Proton-EM-UMU, DW-Proton-UMU, Wine Vanilla and Wine TKG runners.
 - Install and update `umu-run` with SHA-512 verification.
 - Download GE-Proton releases and verify upstream checksums before installation.
 - Choose between Weather-OS and LukasPAH in the GDK-Proton installer. Custom builds are installed under distinct names such as `GDK-Proton11-12-Custom-UMU`. The Toolbox verifies GitHub SHA-256 digests when available and supports historical archive names from both sources.
@@ -124,7 +158,7 @@ For DualShock 4 and DualSense, **GE-Proton 11-8 or newer is recommended**. Start
 
 ## How GAMEID and STORE work
 
-UMU can expose game-specific information to ProtonFixes through the `GAMEID` and `STORE` environment variables. The Toolbox integration resolves these values automatically for Batocera Windows games.
+For Proton runners, UMU can expose game-specific information to ProtonFixes through the `GAMEID` and `STORE` environment variables. The Toolbox integration resolves these values automatically for Batocera Windows games.
 
 The resolver:
 
@@ -178,13 +212,15 @@ The maintenance menu can also clean UMU Runner and Toolbox logs while preserving
 
 ## Runner integrity and protection
 
-Managed GE-Proton-UMU, GDK-Proton-UMU, CachyOS Proton UMU, Proton-EM-UMU and DW-Proton-UMU runners receive an integrity manifest when they are prepared by the Toolbox.
+Managed GE-Proton-UMU, GDK-Proton-UMU, CachyOS Proton UMU, Proton-EM-UMU, DW-Proton-UMU, Wine Vanilla and Wine TKG runners receive an integrity manifest when they are prepared by the Toolbox.
 
 Before sensitive maintenance, migration or export operations, the Toolbox can verify that manifest. A runner whose managed files no longer match its reference manifest is treated as modified rather than silently trusted.
 
-During an UMU game launch, all managed `*-UMU` runners are protected as read-only. The game's Wine prefix remains writable. This prevents a prefix reused with several Proton versions from accidentally altering another runner.
+During an UMU game launch, all managed `*-UMU` runners are protected as read-only. The game's Wine prefix remains writable. This prevents a prefix reused with several Wine or Proton versions from accidentally altering another runner.
 
 ## Installation
+
+For Wine Vanilla and TKG, use the [test branch instructions](#testing-wine-vanilla-and-tkg) above. This command installs the latest stable release.
 
 Close all UMU games, then run this command as `root` on Batocera. The installer backs up the previous Toolbox, keeps its configuration and updates eligible managed runners.
 
@@ -221,11 +257,11 @@ chmod +x install.sh
 ./install.sh
 ```
 
-## Installing a Proton-UMU runner
+## Installing a UMU runner
 
-Open **UMU Runner Toolbox** from Batocera Ports and choose the supported GE-Proton, GDK-Proton, CachyOS Proton, Proton-EM or DW-Proton installation option.
+Open **UMU Runner Toolbox** from Batocera Ports and select **Install a UMU runner**. Choose a family and release. Wine Vanilla and TKG require the [test branch](#testing-wine-vanilla-and-tkg).
 
-The Toolbox downloads the selected Proton release, verifies the available upstream checksum/digest, adds the Batocera/UMU integration and creates the integrity manifest.
+The Toolbox downloads the selected Wine or Proton release, verifies the available upstream checksum/digest, adds the Batocera/UMU integration and creates the integrity manifest.
 
 The resulting runner can then be selected from the advanced options of a Windows game in EmulationStation.
 
@@ -255,7 +291,7 @@ Earlier compatibility work was successfully tested on Batocera 41 with:
 - `GE-Proton10-25-UMU`
 - `GE-Proton11-5-UMU`
 
-Compatibility can still vary depending on the game, Proton version, GPU driver and Batocera version.
+Compatibility can still vary depending on the game, Wine or Proton version, GPU driver and Batocera version.
 
 ### DualShock / DualSense
 
@@ -292,7 +328,7 @@ Modified runners that fail integrity verification are not trusted for normal man
 
 To remove the Toolbox itself, run the provided `uninstall.sh` script as `root`.
 
-The uninstaller removes the Toolbox directory, its Ports launcher and a legacy pre-v0.5.2b Toolbox directory if it still exists. It intentionally keeps installed managed Proton-UMU runners, UMU, games, Wine bottles and saves.
+The uninstaller removes the Toolbox directory, its Ports launcher and a legacy pre-v0.5.2b Toolbox directory if it still exists. It intentionally keeps installed managed UMU runners, UMU, games, Wine bottles and saves.
 
 ## Documentation
 
@@ -300,9 +336,9 @@ The detailed installation and sharing guide is available in [docs/GUIDE_PARTAGE_
 
 ## Credits
 
-UMU Runner Toolbox is a community project built to integrate the UMU ecosystem and GE-Proton, GDK-Proton, CachyOS Proton, Proton-EM and DW-Proton runners with Batocera.
+UMU Runner Toolbox is a community project built to integrate the UMU ecosystem and GE-Proton, GDK-Proton, CachyOS Proton, Proton-EM, DW-Proton, Wine Vanilla and Wine TKG runners with Batocera.
 
-It relies on and is intended to work alongside the upstream projects that make this possible, including **UMU Launcher**, **GE-Proton**, **GDK-Proton**, **CachyOS Proton**, **Proton-EM**, **DW-Proton**, **ProtonFixes**, **Steam Runtime** and **Batocera**. All trademarks and project names belong to their respective owners.
+It relies on and is intended to work alongside the upstream projects that make this possible, including **UMU Launcher**, **GE-Proton**, **GDK-Proton**, **CachyOS Proton**, **Proton-EM**, **DW-Proton**, **WineHQ**, **Kron4ek Wine-Builds**, **DXVK**, **VKD3D-Proton**, **ProtonFixes**, **Steam Runtime** and **Batocera**. All trademarks and project names belong to their respective owners.
 
 ## License
 

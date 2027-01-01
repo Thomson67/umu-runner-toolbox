@@ -1,8 +1,8 @@
 #!/bin/bash
 set -u
 
-TOOLBOX_VERSION="0.14.2"
-INTEGRATION_VERSION="3.11.1"
+TOOLBOX_VERSION="0.15.0-test1"
+INTEGRATION_VERSION="3.12.0-test1"
 ROOT="/userdata/system/umu/toolbox"
 OVERLAY="$ROOT/overlay"
 CUSTOM_DIR="/userdata/system/wine/custom"
@@ -175,6 +175,10 @@ pause() {
 msg() {
     local title="$1"
     local text="$2"
+    if [ "${UMU_TOOLBOX_SYNC_QUIET:-0}" = 1 ]; then
+        printf '%s\n%b\n' "$title" "$text"
+        return 0
+    fi
     if command -v dialog >/dev/null 2>&1; then
         dialog --ok-label "$(i18n accept)" --title "$title" --msgbox "$text" 22 92
     else
@@ -221,20 +225,22 @@ menu_choice() {
         set -- "${translated[@]}"
         dialog --stdout --ok-label "$(i18n accept)" --cancel-label "$(i18n cancel)" --title "$title" --cr-wrap --menu "$description" 26 96 15 "$@"
     else
-        clear
-        echo "==== $title ===="
-        printf '\n%b\n\n' "$description"
-        local args=("$@")
-        local i=0
-        local label_idx
-        while [ "$i" -lt "${#args[@]}" ]; do
-            label_idx=$((i + 1))
-            printf '%s) %s\n' "${args[$i]}" "${args[$label_idx]}"
-            i=$((i + 2))
-        done
-        echo
-        printf "%s" "$(i18n choice_prompt)"
-        read -r choice
+        {
+            clear
+            echo "==== $title ===="
+            printf '\n%b\n\n' "$description"
+            local args=("$@")
+            local i=0
+            local label_idx
+            while [ "$i" -lt "${#args[@]}" ]; do
+                label_idx=$((i + 1))
+                printf '%s) %s\n' "${args[$i]}" "${args[$label_idx]}"
+                i=$((i + 2))
+            done
+            echo
+            printf "%s" "$(i18n choice_prompt)"
+        } >&2
+        read -r choice || return 1
         printf '%s' "$choice"
     fi
 }
@@ -284,7 +290,7 @@ umu_version() {
 
 installed_runners() {
     find "$CUSTOM_DIR" -mindepth 1 -maxdepth 1 -type d \
-        \( -name 'GE-Proton*-UMU' -o -name 'GDK-Proton*-UMU' -o -name 'Proton-CachyOS-*-UMU' -o -name 'proton-EM-*-UMU' -o -name 'dwproton-*-UMU' \) -printf '%f\n' 2>/dev/null | sort -V
+        \( -name 'GE-Proton*-UMU' -o -name 'GDK-Proton*-UMU' -o -name 'Proton-CachyOS-*-UMU' -o -name 'proton-EM-*-UMU' -o -name 'dwproton-*-UMU' -o -name 'Wine-Vanilla-*-UMU' -o -name 'Wine-TKG-*-UMU' \) -printf '%f\n' 2>/dev/null | sort -V
 }
 
 
@@ -313,6 +319,7 @@ manifest_files() {
         umu-batocera/runtime-prefix.py \
         umu-batocera/prefix-copy.py \
         umu-batocera/direct-save.py \
+        umu-batocera/wine-entry.py \
         umu-batocera/umu-splash.py \
         umu-batocera/umu-gameid-resolver.py \
         umu-batocera/data/umu-database.csv \
@@ -339,18 +346,37 @@ manifest_files() {
     do
         [ -f "$r/$p" ] && printf '%s\n' "$p"
     done
+    case "${r##*/}" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+            # Include the UMU dispatch manifest, release provenance and both
+            # graphics ABIs, plus Wine builds using the lib64 layout.
+            for p in "$r"/{toolmanifest.vdf,wine-components.json} \
+                     "$r"/files/bin/{wine64,wineboot,wine-preloader,wine64-preloader} \
+                     "$r"/files/lib64/wine/x86_64-unix/{ntdll,win32u}.so \
+                     "$r"/files/lib64/wine/x86_64-windows/{ntdll,win32u,shell32,kernel32,advapi32,combase,dinput8}.dll \
+                     "$r"/files/lib{,64}/wine/*-windows/{wineboot.exe,winevulkan.dll} \
+                     "$r"/files/lib{,64}/wine/*-unix/winevulkan.so \
+                     "$r"/graphics/{dxvk,vkd3d-proton}/{x32,x64}/*.dll; do
+                [ -f "$p" ] && printf '%s\n' "${p#"$r/"}"
+            done ;;
+    esac
 }
 
 write_manifest() {
-    local r="$1" m tmp p
+    local r="$1" m tmp
     m="$(runner_manifest_path "$r")"
     [ ! -L "$r/umu-batocera" ] && [ ! -L "$m" ] || return 1
+    case "${r##*/}" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU) wine_layout_ok "$r" || return 1 ;;
+    esac
     mkdir -p "$(dirname "$m")" || return 1
     tmp="$(mktemp "$m.tmp.XXXXXX")" || return 1
-    while IFS= read -r p; do
-        [ -n "$p" ] || continue
-        (cd "$r" && sha256sum "$p") >> "$tmp" || { rm -f "$tmp"; return 1; }
-    done <<< "$(manifest_files "$r")"
+    local -a paths=()
+    mapfile -t paths < <(manifest_files "$r")
+    if [ "${#paths[@]}" -eq 0 ] || ! (cd "$r" && sha256sum -- "${paths[@]}") > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
     if [ ! -s "$tmp" ] || ! chmod 644 "$tmp" || ! mv -fT "$tmp" "$m"; then
         rm -f "$tmp"
         return 1
@@ -364,6 +390,12 @@ verify_runner_manifest() {
     if [ ! -s "$m" ]; then
         return 2
     fi
+    case "${r##*/}" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+            [ ! -L "$m" ] && wine_layout_ok "$r" || return 1
+            # A shortened reference must never be treated as a healthy install.
+            [ "$(manifest_files "$r" | LC_ALL=C sort)" = "$(cut -c67- "$m" | LC_ALL=C sort)" ] || return 1 ;;
+    esac
     (cd "$r" && sha256sum -c "$(realpath "$m" 2>/dev/null || printf '%s' "$m")" >/dev/null 2>&1)
 }
 
@@ -422,6 +454,11 @@ protect_runner() {
         return
     fi
 
+    case "$choice" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+            msg "$(i18n reference_locked)" "$(i18n wine_reference_missing "$choice")"
+            return 1 ;;
+    esac
     if ! write_manifest "$r"; then
         msg "$(i18n error)" "$(i18n reference_manifest_failed "$choice")"
         return
@@ -466,6 +503,29 @@ show_status() {
     [ -n "$runners" ] || runners="$(i18n none_parenthesized)"
 
     msg "$(i18n status_title)" "$(i18n status_body "$TOOLBOX_VERSION" "$INTEGRATION_VERSION" "$uv" "$runtime" "$runners" "$LOG_DIR")"
+}
+
+# Current UMU releases publish the SHA-256 of the entire zipapp tarball
+# via the GitHub asset API. Older releases shipped a separate SHA-512.
+verify_umu_archive() {
+    local json="$1" asset="$2" archive="$3" checksum="$4" digest
+    digest="$(python3 -I - "$json" "$asset" <<'PYDIGEST'
+import json, sys
+with open(sys.argv[1]) as f:
+    release = json.load(f)
+entry, = (a for a in release["assets"] if a.get("browser_download_url") == sys.argv[2])
+print(entry.get("digest") or "")
+PYDIGEST
+)" || return 1
+    if [ -z "$digest" ]; then
+        [ -n "$checksum" ] && return 0
+    elif [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] &&
+         printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum -c - >>"$LOG" 2>&1; then
+        log "umu_zipapp_verified=$digest"
+        return 0
+    fi
+    log "umu_zipapp=verification_failed"
+    return 1
 }
 
 install_umu_if_missing() {
@@ -523,6 +583,11 @@ PY2
     if ! curl -fL --progress-bar "$asset" -o "$tmp/umu-launcher.tar"; then
         rm -rf "$tmp"
         msg "$(i18n umu_install_failed)" "$(i18n umu_download_failed "$tag")"
+        return 1
+    fi
+    if ! verify_umu_archive "$json" "$asset" "$tmp/umu-launcher.tar" "$checksum"; then
+        rm -rf "$tmp"
+        msg "$(i18n umu_error)" "$(i18n umu_zipapp_unverified)"
         return 1
     fi
     mkdir -p "$tmp/extracted"
@@ -647,7 +712,7 @@ PY
     fi
 
     oldver="$(umu_version)"
-    if printf '%s' "$oldver" | grep -q "^$tag"; then
+    if [ "${oldver%% *}" = "$tag" ]; then
         rm -rf "$tmp"
         msg "UMU" "$(i18n umu_already_installed "$tag")"
         return
@@ -666,6 +731,11 @@ PY
         return
     fi
 
+    if ! verify_umu_archive "$json" "$asset" "$tmp/umu-launcher.tar" "$checksum"; then
+        rm -rf "$tmp"
+        msg "$(i18n umu_error)" "$(i18n umu_zipapp_unverified)"
+        return
+    fi
     mkdir -p "$tmp/extracted"
     if ! tar -xf "$tmp/umu-launcher.tar" -C "$tmp/extracted"; then
         rm -rf "$tmp"
@@ -698,6 +768,11 @@ PY
         echo "$(i18n checksum_verified)"
     fi
 
+    if ! python3 "$(root_bridge)" "$newrun" --version >/dev/null 2>&1; then
+        rm -rf "$tmp"
+        msg "$(i18n umu_error)" "$(i18n umu_exec_test_failed)"
+        return 1
+    fi
     mkdir -p "$UMU_BACKUP"
     if [ -s "$UMU_RUN" ]; then
         local safeold
@@ -1608,6 +1683,164 @@ EOF
     msg "$(i18n runner_installed)" "$(i18n runner_installed_release_body "$name-UMU" "DW-Proton" "$tag")"
 }
 
+# A Wine distribution is a separate UMU compatibility tool. Its entry point
+# receives the executable directly, without a Proton verb or a foreign prefix.
+wine_layout_ok() {
+    local r="$1" file
+    for file in "$r" "$r"/{bin,files,files/bin,umu-batocera,graphics} "$r"/graphics/{dxvk,vkd3d-proton}{,/x64,/x32}; do
+        [ -d "$file" ] && [ ! -L "$file" ] || return 1
+    done
+    for file in files/bin/wine files/bin/wineserver bin/wine bin/wineserver umu-batocera/wine-entry.py; do
+        [ -x "$r/$file" ] && [ -s "$r/$file" ] || return 1
+    done
+    for file in wine-components.json toolmanifest.vdf graphics/dxvk/{x64,x32}/{dxgi,d3d9,d3d11}.dll \
+                graphics/vkd3d-proton/{x64,x32}/{d3d12,d3d12core}.dll; do
+        [ -s "$r/$file" ] && [ ! -L "$r/$file" ] || return 1
+    done
+}
+
+wine_cli_version_ok() {
+    local version
+    version="$(umu_version)"
+    # The zipapp prints its version followed by the host Python version.
+    [[ "$version" =~ ^v?([0-9]+)\.([0-9]+)(\.|$) ]] || return 1
+    (( BASH_REMATCH[1] > 1 || ( BASH_REMATCH[1] == 1 && BASH_REMATCH[2] >= 4 ) ))
+}
+
+wine_catalog() {
+    python3 -IB "$ROOT/helpers/wine-catalog.py" "$@" --cache "$UMU_DIR/cache/wine-catalog"
+}
+
+# Staging and lock ownership end with the subshell, including on cancellation.
+install_wine() (
+    local family="$1" tag="${2:-}" allow="${3:-}" label name candidate tmp target
+    local cli=0 archive item line checksum state title details rc
+    local -a opts=() extra=()
+    case "$family" in
+        vanilla) label=Vanilla ;;
+        tkg) label=TKG ;;
+        *) return 64 ;;
+    esac
+    title="Wine $label + UMU"
+    if [ -n "$tag" ]; then
+        cli=1
+        # The command line never opens a dialog (including runtime bootstrap).
+        msg() { printf '%s\n%b\n' "$1" "$2" >&2; }
+        case "$allow" in --allow-legacy) extra=(--allow-legacy) ;; "") ;; *) return 64 ;; esac
+    fi
+    tmp="$(mktemp -d "$RUNNER_STAGING_ROOT/wine-install.XXXXXX")" || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [ "$cli" = 0 ]; then
+        clear
+        echo "$(i18n wine_loading "$label")"
+        if ! wine_catalog list "$family" > "$tmp/menu" 2>"$tmp/errors" || [ ! -s "$tmp/menu" ]; then
+            cat "$tmp/errors" >>"$LOG"
+            msg "$title" "$(i18n wine_error "$LOG")\n$(tail -c 400 "$tmp/errors")"
+            return 1
+        fi
+        local available legacy
+        available="$(i18n state_available)"
+        legacy="$(i18n wine_legacy_label)"
+        while IFS=$'\t' read -r tag archive item checksum; do
+            [ -n "$item" ] || continue
+            state="$available"
+            case "$archive" in *-wow64.*) state="$state · WoW64" ;; *) state="$state · amd64" ;; esac
+            [ "$checksum" != legacy ] || state="$state · $legacy"
+            if [ -e "$CUSTOM_DIR/$item" ] || [ -L "$CUSTOM_DIR/$item" ]; then state="$(i18n state_installed_protected)"; fi
+            opts+=("$tag" "$state")
+        done < "$tmp/menu"
+        [ "${#opts[@]}" -gt 0 ] || return 1
+        if command -v dialog >/dev/null 2>&1; then
+            tag="$(menu_choice "$title" --description "$(i18n wine_choose)" "${opts[@]}")" || return 0
+        else
+            cut -f1-2 "$tmp/menu"
+            printf '%s' "$(i18n version_to_install_prompt)"
+            read -r tag || return 0
+        fi
+        [ -n "$tag" ] || return 0
+        line="$(awk -F '\t' -v t="$tag" '($1 "!")==(t "!"){print;exit}' "$tmp/menu")"
+        [ -n "$line" ] || { msg "$title" "$(i18n release_invalid)"; return 1; }
+        IFS=$'\t' read -r tag archive item checksum <<<"$line"
+    fi
+    [[ "$tag" =~ ^[0-9][A-Za-z0-9._-]*$ ]] || return 64
+    name="Wine-$label-$tag-UMU"
+    target="$CUSTOM_DIR/$name"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        msg "$title" "$(i18n runner_exists_body "$name")"
+        return 66
+    fi
+    if [ "$cli" = 0 ]; then
+        [ "$name" = "$item" ] || return 1
+        yesno "$title" "$(i18n wine_confirm "$archive" "$target")" || return 0
+        if [ "$checksum" = legacy ]; then
+            yesno "$title" "$(i18n wine_legacy_warning)" || return 0
+            extra=(--allow-legacy)
+        fi
+    fi
+    exec 7>"$UMU_DIR/.wine-install.lock" || return 1
+    if ! flock -n 7 || umu_process_active; then
+        msg "$title" "$(i18n wine_busy)"
+        return 1
+    fi
+    ensure_umu_for_runner || return 1
+    if ! wine_cli_version_ok; then
+        msg "$title" "$(i18n wine_umu_version "$(umu_version)")"
+        return 1
+    fi
+    candidate="$tmp/$name"
+    echo "$(i18n downloading "$name")"
+    wine_catalog stage "$family" "$tag" "$candidate" "${extra[@]}" 2>&1 | tee -a "$LOG" "$tmp/stage.log"
+    rc=${PIPESTATUS[0]}
+    if [ "$rc" -ne 0 ]; then
+        msg "$title" "$(i18n wine_error "$LOG")\n$(tail -c 400 "$tmp/stage.log")"
+        return "$rc"
+    fi
+    if ! integration_target_ok "$candidate" ||
+       ! cp -a --remove-destination "$OVERLAY/." "$candidate/" ||
+       ! cp --remove-destination "$ROOT/helpers/wine-toolmanifest.vdf" "$candidate/toolmanifest.vdf" ||
+       ! chmod +x "$candidate"/bin/{wine,wine64,wineserver} "$candidate"/umu-batocera/{wine-entry,umu-root-runner}.py ||
+       ! wine_layout_ok "$candidate"; then
+        msg "$title" "$(i18n runner_unexpected_structure "$name")"
+        return 1
+    fi
+    details="$(python3 -I - "$candidate/wine-components.json" "$name" <<'PYMETA'
+import json, sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+if data['runner'] != sys.argv[2]:
+    raise SystemExit('Wine catalog changed while installing')
+print('DXVK ' + data['dxvk'] + ' · VKD3D-Proton ' + (data['vkd3d-proton'] if data.get('vkd3d_enabled', True) else 'OFF'))
+PYMETA
+)" || return 1
+    cat >"$(runner_state_path "$candidate")" <<EOF
+RUNNER=${name%-UMU}
+RUNNER_FAMILY=Wine-$label
+UMU_INTEGRATION=$INTEGRATION_VERSION
+TOOLBOX_VERSION=$TOOLBOX_VERSION
+INSTALL_SOURCE=github-release
+SOURCE_REPO=Kron4ek/Wine-Builds
+SOURCE_TAG=$tag
+STATUS=experimental
+INSTALLED_AT=$(date -Is 2>/dev/null || date)
+EOF
+    [ "$?" = 0 ] || return 1
+    if ! write_manifest "$candidate" || ! verify_runner_manifest "$candidate"; then
+        msg "$title" "$(i18n runner_integrity_failed)"
+        return 1
+    fi
+    prepare_runtime_for_runner "$candidate" || return 1
+    if umu_process_active || [ -L "$target" ] || [ -e "$target" ] ||
+       ! mv -nT -- "$candidate" "$target" || [ -e "$candidate" ]; then
+        msg "$title" "$(i18n runner_finalize_failed)"
+        return 1
+    fi
+    log "Installed immutable $name provider=Kron4ek $details"
+    msg "$(i18n runner_installed)" "$(i18n wine_installed "$name" "$details")"
+    return 0
+)
+
 install_runner_menu() {
     while true; do
         local choice
@@ -1617,6 +1850,8 @@ install_runner_menu() {
             "3" "$(i18n help_cachy_label)" \
             "4" "$(i18n help_em_label)" \
             "5" "$(i18n help_dw_label)" \
+            "6" "$(i18n wine_vanilla_label)" \
+            "7" "$(i18n wine_tkg_label)" \
             "0" "$(i18n back)")" || return
         case "$choice" in
             1) install_ge ;;
@@ -1624,6 +1859,8 @@ install_runner_menu() {
             3) install_cachy ;;
             4) install_em ;;
             5) install_dw ;;
+            6) install_wine vanilla ;;
+            7) install_wine tkg ;;
             0|"") return ;;
         esac
     done
@@ -1907,6 +2144,12 @@ upgrade_integration() {
 
         tmpstage="$(mktemp -d "$base/.umu-integration.XXXXXX")" || { failed="$failed$r : impossible de creer le staging\n"; continue; }
         mkdir -p "$tmpstage/bin" "$tmpstage/umu-batocera/data"
+        case "$r" in
+            Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+                if ! cp "$ROOT/helpers/wine-toolmanifest.vdf" "$tmpstage/toolmanifest.vdf"; then
+                    failed="$failed$r : toolmanifest.vdf\n"; rm -rf "$tmpstage"; continue
+                fi ;;
+        esac
         if ! cp -a "$OVERLAY/bin/wine" "$tmpstage/bin/wine" ||
            ! cp -a "$OVERLAY/bin/wine64" "$tmpstage/bin/wine64" ||
            ! cp -a "$OVERLAY/bin/wineserver" "$tmpstage/bin/wineserver" ||
@@ -1914,6 +2157,7 @@ upgrade_integration() {
            ! cp -a "$OVERLAY/umu-batocera/runtime-prefix.py" "$tmpstage/umu-batocera/runtime-prefix.py" ||
            ! cp -a "$OVERLAY/umu-batocera/prefix-copy.py" "$tmpstage/umu-batocera/prefix-copy.py" ||
            ! cp -a "$OVERLAY/umu-batocera/direct-save.py" "$tmpstage/umu-batocera/direct-save.py" ||
+           ! cp -a "$OVERLAY/umu-batocera/wine-entry.py" "$tmpstage/umu-batocera/wine-entry.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-splash.py" "$tmpstage/umu-batocera/umu-splash.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-root-runner.py" "$tmpstage/umu-batocera/umu-root-runner.py" ||
            ! cp -a "$OVERLAY/umu-batocera/umu-gameid-resolver.py" "$tmpstage/umu-batocera/umu-gameid-resolver.py" ||
@@ -1921,13 +2165,15 @@ upgrade_integration() {
             failed="$failed$r : preparation des fichiers d'integration impossible\n"; rm -rf "$tmpstage"; continue
         fi
         mkdir -p "$base/umu-batocera/data"
-        if ! mv -fT "$tmpstage/bin/wine" "$base/bin/wine" ||
+        if ! { [ ! -f "$tmpstage/toolmanifest.vdf" ] || mv -fT "$tmpstage/toolmanifest.vdf" "$base/toolmanifest.vdf"; } ||
+           ! mv -fT "$tmpstage/bin/wine" "$base/bin/wine" ||
            ! mv -fT "$tmpstage/bin/wine64" "$base/bin/wine64" ||
            ! mv -fT "$tmpstage/bin/wineserver" "$base/bin/wineserver" ||
            ! mv -fT "$tmpstage/umu-batocera/prefix-isolation.py" "$base/umu-batocera/prefix-isolation.py" ||
            ! mv -fT "$tmpstage/umu-batocera/runtime-prefix.py" "$base/umu-batocera/runtime-prefix.py" ||
            ! mv -fT "$tmpstage/umu-batocera/prefix-copy.py" "$base/umu-batocera/prefix-copy.py" ||
            ! mv -fT "$tmpstage/umu-batocera/direct-save.py" "$base/umu-batocera/direct-save.py" ||
+           ! mv -fT "$tmpstage/umu-batocera/wine-entry.py" "$base/umu-batocera/wine-entry.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-splash.py" "$base/umu-batocera/umu-splash.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-root-runner.py" "$base/umu-batocera/umu-root-runner.py" ||
            ! mv -fT "$tmpstage/umu-batocera/umu-gameid-resolver.py" "$base/umu-batocera/umu-gameid-resolver.py" ||
@@ -1935,8 +2181,8 @@ upgrade_integration() {
             failed="$failed$r : ecriture des fichiers d'integration impossible\n"; rm -rf "$tmpstage"; continue
         fi
         rm -rf "$tmpstage"
-        chmod +x "$base/bin/wine" "$base/bin/wine64" "$base/bin/wineserver" "$base/umu-batocera/umu-root-runner.py" 2>/dev/null || true
-        if ! write_manifest "$base"; then failed="$failed$r : erreur manifest apres migration\n"; continue; fi
+        chmod +x "$base/bin/wine" "$base/bin/wine64" "$base/bin/wineserver" "$base/umu-batocera/umu-root-runner.py" "$base/umu-batocera/wine-entry.py" 2>/dev/null || true
+        if ! write_manifest "$base" || ! verify_runner_manifest "$base"; then failed="$failed$r : erreur manifest apres migration\n"; continue; fi
         if [ -f "$(runner_state_path "$base")" ]; then
             sed -i "s/^UMU_INTEGRATION=.*/UMU_INTEGRATION=$INTEGRATION_VERSION/" "$(runner_state_path "$base")" 2>/dev/null || true
             sed -i "s/^TOOLBOX_VERSION=.*/TOOLBOX_VERSION=$TOOLBOX_VERSION/" "$(runner_state_path "$base")" 2>/dev/null || true
@@ -2019,7 +2265,7 @@ runner_link_diagnostic() {
 umu_process_active() {
     # Process-only check for operations that modify runner files.
     # Stale runtime mounts without a live process are handled separately.
-    if pgrep -f '/userdata/system/umu/umu-run|umu-root-runner\.py|/userdata/system/wine/custom/(GE-Proton|GDK-Proton|Proton-CachyOS-|proton-EM-|dwproton-)[^ ]*-UMU/(bin/wine|proton|files/bin/wineserver)' >/dev/null 2>&1; then
+    if pgrep -f '/userdata/system/umu/umu-run|umu-root-runner\.py|/userdata/system/wine/custom/(GE-Proton|GDK-Proton|Proton-CachyOS-|proton-EM-|dwproton-|Wine-Vanilla-|Wine-TKG-)[^ ]*-UMU/(bin/wine|proton|files/bin/wine|umu-batocera/wine-entry\.py)' >/dev/null 2>&1; then
         return 0
     fi
     return 1
@@ -2083,6 +2329,13 @@ runner_required_appid() {
         || true
 }
 
+runner_layout_ok() {
+    case "${1##*/}" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU) wine_layout_ok "$1" ;;
+        *) [ -s "$1/proton" ] && [ -x "$1/bin/wine" ] && [ -s "$1/files/bin/wine" ] ;;
+    esac
+}
+
 verify_install() {
     local report="" r base integ appid runtime codename rdir opts active=0
     umu_process_active && active=1 || true
@@ -2124,7 +2377,7 @@ verify_install() {
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         base="$CUSTOM_DIR/$r"
-        if [ ! -s "$base/proton" ] || [ ! -x "$base/bin/wine" ] || [ ! -s "$base/files/bin/wine" ]; then
+        if ! runner_layout_ok "$base"; then
             report="$report$(i18n diag_runner_incomplete "$r")\\n"
             continue
         fi
@@ -2240,6 +2493,34 @@ create_tar_xz() {
 
 export_shareable_package() {
     local runners choice base label export_dir pkgroot pkgname work runner_archive archive hash size manifest appid runtime_variant runtime_src runtime_archive runtime_size
+    # Keep the exported installer in sync with the runtime layout used by
+    # umu-root-runner.py. A different Steam Runtime cannot be substituted.
+    package_runtime_ok() {
+        local dir="$1" platform name path
+        case "$2" in
+            steamrt2) platform=soldier ;;
+            steamrt3) platform=sniper ;;
+            steamrt4|steamrt4-arm64) platform=steamrt4 ;;
+            *) return 1 ;;
+        esac
+        [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+        for name in _v2-entry-point VERSIONS.txt mtree.txt.gz; do
+            [ -f "$dir/$name" ] && [ -s "$dir/$name" ] && [ ! -L "$dir/$name" ] || return 1
+        done
+        [ -d "$dir/pressure-vessel" ] && [ ! -L "$dir/pressure-vessel" ] || return 1
+        # UMU normally creates this relative link itself.
+        if [ -L "$dir/umu" ]; then
+            [ "$(readlink "$dir/umu")" = _v2-entry-point ] || return 1
+        elif [ -e "$dir/umu" ]; then
+            [ -f "$dir/umu" ] && [ -s "$dir/umu" ] || return 1
+        fi
+        [ ! -L "$dir/.installed.ok" ] && { [ ! -e "$dir/.installed.ok" ] || [ -f "$dir/.installed.ok" ]; } || return 1
+        for path in "$dir/${platform}_platform_"*; do
+            [ -d "$path" ] && [ ! -L "$path" ] && return 0
+        done
+        return 1
+    }
+
     runners="$(installed_runners)"
     if [ -z "$runners" ]; then
         msg "$(i18n package_title)" "$(i18n package_none)"
@@ -2270,12 +2551,29 @@ export_shareable_package() {
     [ -n "$choice" ] || return
 
     base="$CUSTOM_DIR/$choice"
-    [ -d "$base" ] || { msg "$(i18n error)" "$(i18n runner_not_found "$choice")"; return; }
+    if [[ "$choice" = */* || "$choice" = *$'\n'* ]] || ! grep -Fxq -- "$choice" <<< "$runners" ||
+       [ ! -d "$base" ] || [ -L "$base" ] || [ -L "$base/umu-batocera" ] ||
+       [ -L "$(runner_manifest_path "$base")" ] || [ -L "$base/toolmanifest.vdf" ]; then
+        msg "$(i18n error)" "$(i18n runner_not_found "$choice")"
+        return
+    fi
     label="$(runner_integrity_label "$base")"
-    if [ "$label" != "PROTEGE / OK" ] || ! verify_runner_manifest "$base"; then
+    if [ "$label" != "PROTEGE / OK" ] || ! runner_layout_ok "$base" || ! verify_runner_manifest "$base"; then
         msg "$(i18n export_refused)" "$(i18n package_unhealthy "$choice")"
         return
     fi
+    if [ ! -f "$UMU_RUN" ] || [ ! -s "$UMU_RUN" ] || [ -L "$UMU_RUN" ]; then
+        msg "$(i18n export_refused)" "$(i18n package_umu_missing)"
+        return
+    fi
+    case "$choice" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+            if [ ! -s "$base/umu-batocera/umu-root-runner.py" ] || [ -L "$base/umu-batocera/umu-root-runner.py" ]; then
+                msg "$(i18n export_refused)" "$(i18n package_unhealthy "$choice")"
+                return
+            fi
+            wine_cli_version_ok || { msg "$(i18n export_refused)" "$(i18n wine_umu_version "$(umu_version)")"; return; } ;;
+    esac
     manifest="$base/toolmanifest.vdf"
     [ -s "$manifest" ] || { msg "$(i18n export_refused)" "$(i18n package_manifest_missing)"; return; }
     appid="$(runner_required_appid "$manifest")"
@@ -2287,19 +2585,19 @@ export_shareable_package() {
         *) msg "$(i18n export_refused)" "$(i18n package_runtime_appid_bad "${appid:-$(i18n none)}")"; return ;;
     esac
     runtime_src="$UMU_DIR/home/.local/share/umu/$runtime_variant"
-    if [ ! -d "$runtime_src" ] || [ ! -s "$runtime_src/_v2-entry-point" ] || [ ! -s "$runtime_src/VERSIONS.txt" ] || [ ! -s "$runtime_src/mtree.txt.gz" ] || [ ! -d "$runtime_src/pressure-vessel" ]; then
+    if ! package_runtime_ok "$runtime_src" "$runtime_variant"; then
         msg "$(i18n export_refused)" "$(i18n package_runtime_missing "$runtime_variant")"
         return
     fi
     runtime_size="$(du -sh "$runtime_src" 2>/dev/null | awk 'NR==1{print $1}')"
     command -v xz >/dev/null 2>&1 || { msg "$(i18n export_unavailable)" "$(i18n xz_missing)"; return; }
 
-    export_dir="/userdata/system/umu/exports"
-    mkdir -p "$export_dir"
+    export_dir="$UMU_DIR/exports"
+    [ ! -L "$export_dir" ] && mkdir -p "$export_dir" || { msg "$(i18n export_failed)" "$(i18n update_tmp_failed)"; return; }
     pkgname="${choice}-Batocera-UMU-Package-$(date '+%Y%m%d-%H%M%S')"
     work="$(mktemp -d "$RUNNER_STAGING_ROOT/share-package.XXXXXX")" || { msg "$(i18n export_failed)" "$(i18n update_tmp_failed)"; return; }
     pkgroot="$work/$pkgname"
-    mkdir -p "$pkgroot/payload"
+    mkdir -p "$pkgroot/payload" || { rm -rf "$work"; msg "$(i18n export_failed)" "$(i18n update_tmp_failed)"; return; }
     runner_archive="$pkgroot/payload/${choice}.tar.xz"
     runtime_archive="$pkgroot/payload/${runtime_variant}.tar.xz"
 
@@ -2316,64 +2614,90 @@ export_shareable_package() {
     echo "$(i18n compressing_runtime)"
     if ! create_tar_xz "$(dirname "$runtime_src")" "$runtime_variant" "$runtime_archive" "-3"; then rm -rf "$work"; msg "$(i18n error)" "$(i18n runtime_compress_failed)"; return; fi
     xz -t "$runtime_archive" || { rm -rf "$work"; msg "$(i18n error)" "$(i18n runtime_xz_failed)"; return; }
-    if [ ! -s "$UMU_RUN" ]; then
+    if ! verify_runner_manifest "$base" || ! cp -- "$UMU_RUN" "$pkgroot/payload/umu-run" ||
+       ! (cd "$pkgroot/payload" && sha256sum "${choice}.tar.xz" "${runtime_variant}.tar.xz" umu-run > SHA256SUMS); then
         rm -rf "$work"
-        msg "$(i18n export_refused)" "$(i18n package_umu_missing)"
+        msg "$(i18n export_refused)" "$(i18n package_unhealthy "$choice")"
         return
     fi
-    cp -a "$UMU_RUN" "$pkgroot/payload/umu-run"
-    (cd "$pkgroot/payload" && sha256sum * > SHA256SUMS)
 
-    cat > "$pkgroot/install.sh" <<'EOS'
-#!/bin/bash
-set -e
-BASE="$(cd "$(dirname "$0")" && pwd)"
+    # Embed the exact pair and the Toolbox's checks. No installed Toolbox
+    # or network connection is required on the receiving machine.
+    if ! {
+        printf '#!/bin/bash\nset -eu\nRUNNER=%q\nRUNTIME=%q\n' "$choice" "$runtime_variant" &&
+        declare -f package_runtime_ok runner_layout_ok wine_layout_ok root_bridge umu_version wine_cli_version_ok \
+            runner_info_dir runner_manifest_path manifest_files verify_runner_manifest &&
+        cat <<'EOS'
+BASE="$(cd "$(dirname "$0")" && pwd -P)"
 PAYLOAD="$BASE/payload"
 CUSTOM="/userdata/system/wine/custom"
 UMU="/userdata/system/umu"
-[ "$(id -u)" -eq 0 ] || { echo "ERREUR: lancez cet installateur en root."; exit 1; }
-RUNARCH="$(find "$PAYLOAD" -maxdepth 1 -type f \( -name 'GE-Proton*-UMU.tar.xz' -o -name 'GDK-Proton*-UMU.tar.xz' -o -name 'Proton-CachyOS-*-UMU.tar.xz' -o -name 'proton-EM-*-UMU.tar.xz' -o -name 'dwproton-*-UMU.tar.xz' \) | head -n1)"
-[ -n "$RUNARCH" ] || { echo "ERREUR: payload runner absent."; exit 1; }
-RUNNER="$(basename "$RUNARCH" .tar.xz)"
-RTARCH="$(find "$PAYLOAD" -maxdepth 1 -type f \( -name 'steamrt2.tar.xz' -o -name 'steamrt3.tar.xz' -o -name 'steamrt4.tar.xz' -o -name 'steamrt4-arm64.tar.xz' \) | head -n1)"
-[ -n "$RTARCH" ] || { echo "ERREUR: Steam Runtime absent du package."; exit 1; }
-RUNTIME="$(basename "$RTARCH" .tar.xz)"
-(cd "$PAYLOAD" && sha256sum -c SHA256SUMS)
-mkdir -p "$CUSTOM" "$UMU/backups" "$UMU/home/.local/share/umu"
-
-[ -s "$PAYLOAD/umu-run" ] || { echo "ERREUR: umu-run absent du package."; exit 1; }
-if [ ! -s "$UMU/umu-run" ]; then
-  cp -a "$PAYLOAD/umu-run" "$UMU/umu-run"
-  chmod +x "$UMU/umu-run"
-  rm -f "$UMU/umu_run.py"
-  ln -s umu-run "$UMU/umu_run.py"
-else
-  echo "UMU deja present : conservation de l'installation existante."
+RUNTIMES="$UMU/home/.local/share/umu"
+fail() { echo "ERREUR: $*" >&2; exit 1; }
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+publish() {
+    # mv -n can report success when the destination appeared during staging.
+    mv -nT -- "$1" "$2" && absent "$1" || fail "Installation refusee sans remplacement de $2."
+}
+[ "$(id -u)" -eq 0 ] || fail "Lancez cet installateur en root."
+for dir in /userdata/system /userdata/system/wine "$CUSTOM" "$UMU" "$UMU/backups" "$UMU/home" "$UMU/home/.local" "$UMU/home/.local/share" "$RUNTIMES" "$PAYLOAD"; do
+    [ ! -L "$dir" ] || fail "Lien symbolique refuse: $dir"
+done
+absent "$CUSTOM/$RUNNER" || fail "Le runner $RUNNER existe deja. Installation annulee."
+RT="$RUNTIMES/$RUNTIME"
+if ! absent "$RT"; then
+    package_runtime_ok "$RT" "$RUNTIME" || fail "Steam Runtime existant incomplet ou invalide: $RT"
 fi
-STAGE="$(mktemp -d /userdata/system/umu/package-staging.XXXXXX)"
-trap 'rm -rf "$STAGE"' EXIT
+UMU_RUN="$UMU/umu-run"
+if absent "$UMU_RUN"; then
+    absent "$UMU/umu_run.py" || fail "umu_run.py existe deja, verifiez votre installation UMU."
+    UMU_RUN="$PAYLOAD/umu-run"
+fi
+for file in "$UMU_RUN" "$PAYLOAD/umu-run" "$PAYLOAD/SHA256SUMS" "$PAYLOAD/$RUNNER.tar.xz" "$PAYLOAD/$RUNTIME.tar.xz"; do
+    [ -f "$file" ] && [ -s "$file" ] && [ ! -L "$file" ] || fail "Fichier absent ou invalide: $file"
+done
+(cd "$PAYLOAD" && set -o pipefail && sha256sum "$RUNNER.tar.xz" "$RUNTIME.tar.xz" umu-run | cmp - SHA256SUMS) || fail "Sommes SHA256 du package incorrectes."
+mkdir -p "$CUSTOM" "$UMU/backups" "$RUNTIMES"
+STAGE="$(mktemp -d "$CUSTOM/.umu-package.XXXXXX")"
+RTSTAGE=""
+CLI=""
+trap 'rm -rf -- "$STAGE" "$RTSTAGE"; rm -f -- "$CLI"' EXIT
 echo "Preparation et verification de $RUNNER..."
-tar -xJf "$RUNARCH" -C "$STAGE"
-mkdir -p "$STAGE/runtime"
-tar -xJf "$RTARCH" -C "$STAGE/runtime"
-RT="$STAGE/runtime/$RUNTIME"
-[ -s "$RT/_v2-entry-point" ] && [ -s "$RT/VERSIONS.txt" ] && [ -s "$RT/mtree.txt.gz" ] && [ -d "$RT/pressure-vessel" ] || { echo "ERREUR: Steam Runtime invalide."; exit 1; }
-MAN="$STAGE/$RUNNER/umu-batocera/integrity.sha256"
-[ -f "$MAN" ] || { echo "ERREUR: manifest absent apres extraction."; exit 1; }
-(cd "$STAGE/$RUNNER" && sha256sum -c "$MAN")
-echo "Installation de $RUNNER..."
-rm -rf --one-file-system "$CUSTOM/$RUNNER"
-mv "$STAGE/$RUNNER" "$CUSTOM/$RUNNER"
-rm -rf "$UMU/home/.local/share/umu/$RUNTIME"
-mv "$RT" "$UMU/home/.local/share/umu/$RUNTIME"
-rm -f "$UMU/home/.local/share/umu/$RUNTIME/umu"
-ln -s _v2-entry-point "$UMU/home/.local/share/umu/$RUNTIME/umu"
-printf 'ok\n' > "$UMU/home/.local/share/umu/$RUNTIME/.installed.ok"
-rm -rf "$STAGE"; trap - EXIT
-echo
-echo "Installation terminee. Le Steam Runtime $RUNTIME fourni dans le package est installe."
-echo "Le runner est disponible dans /userdata/system/wine/custom/$RUNNER"
+tar -xJf "$PAYLOAD/$RUNNER.tar.xz" -C "$STAGE" -- "$RUNNER"
+OVERLAY="$STAGE/$RUNNER"
+MAN="$OVERLAY/umu-batocera/integrity.sha256"
+[ -d "$OVERLAY" ] && [ ! -L "$OVERLAY" ] && [ ! -L "$OVERLAY/umu-batocera" ] &&
+    [ -f "$MAN" ] && [ ! -L "$MAN" ] && runner_layout_ok "$OVERLAY" || fail "Runner incomplet."
+verify_runner_manifest "$OVERLAY" || fail "Integrite du runner incorrecte."
+case "$RUNNER" in
+    Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+        [ ! -L "$(root_bridge)" ] && wine_cli_version_ok || fail "Wine necessite UMU 1.4 ou ulterieur. Mettez UMU a jour." ;;
+esac
+if absent "$RT"; then
+    RTSTAGE="$(mktemp -d "$RUNTIMES/.umu-package.XXXXXX")"
+    tar -xJf "$PAYLOAD/$RUNTIME.tar.xz" -C "$RTSTAGE" -- "$RUNTIME"
+    NEW="$RTSTAGE/$RUNTIME"
+    package_runtime_ok "$NEW" "$RUNTIME" || fail "Steam Runtime du package invalide."
+    if absent "$NEW/umu"; then ln -s _v2-entry-point "$NEW/umu"; fi
+    printf 'ok\n' > "$NEW/.installed.ok"
+    publish "$NEW" "$RT"
+else
+    package_runtime_ok "$RT" "$RUNTIME" || fail "Steam Runtime existant invalide."
+    echo "Conservation du Steam Runtime $RUNTIME existant."
+fi
+if [ "$UMU_RUN" = "$PAYLOAD/umu-run" ]; then
+    CLI="$(mktemp "$UMU/.umu-run.XXXXXX")"
+    cp -- "$UMU_RUN" "$CLI"
+    chmod 755 "$CLI"
+    publish "$CLI" "$UMU/umu-run"
+    ln -sT umu-run "$UMU/umu_run.py"
+fi
+publish "$OVERLAY" "$CUSTOM/$RUNNER"
+echo "Installation terminee. Runner disponible dans $CUSTOM/$RUNNER"
 EOS
+    } > "$pkgroot/install.sh"; then
+        rm -rf "$work"; msg "$(i18n export_failed)" "$(i18n package_final_failed)"; return
+    fi
     chmod +x "$pkgroot/install.sh"
 
     cat > "$pkgroot/README-FR.txt" <<EOF
@@ -2392,7 +2716,7 @@ INSTALLATION
      ./install.sh
 4. Si UMU est deja installe, l'installation existante est conservee.
 5. Sinon, la copie umu-run incluse dans le package est installee automatiquement.
-6. Le Steam Runtime exact requis par ce runner ($runtime_variant) est inclus dans le package et installe hors ligne.
+6. Le Steam Runtime ($runtime_variant) est installe hors ligne s'il manque. Un runtime local valide est conserve.
 7. Le runner apparait ensuite dans les choix Wine/Windows de Batocera sous le nom : $choice
 
 COMPATIBILITE
@@ -2404,8 +2728,10 @@ COMPATIBILITE
 
 IMPORTANT
 ---------
+L'installation s'arrete si le runner existe deja ou si le Steam Runtime local est incomplet.
+Wine Vanilla et Wine TKG exigent UMU 1.4 ou ulterieur.
 Le runner contient l'integration Batocera/UMU v$INTEGRATION_VERSION et son manifest d'integrite.
-Les runners UMU sont proteges en lecture seule pendant les lancements UMU afin qu'un prefixe reutilise avec plusieurs versions de Proton ne puisse pas modifier un autre runner.
+Les runners UMU sont proteges en lecture seule pendant les lancements UMU afin qu'un prefixe reutilise avec plusieurs versions de Proton ou Wine ne puisse pas modifier un autre runner.
 Les runners standards Batocera (Proton, Wine-TKG, Kron4ek...) ne sont pas remplaces par ce package.
 
 Pour gerer, mettre a jour, diagnostiquer et exporter des runners, utilisez UMU Runner Toolbox v$TOOLBOX_VERSION ou ulterieure.
@@ -2427,7 +2753,7 @@ INSTALLATION
      ./install.sh
 4. If UMU is already installed, the existing installation is preserved.
 5. Otherwise, the umu-run copy bundled in this package is installed automatically.
-6. The exact Steam Runtime required by this runner ($runtime_variant) is included and installed offline.
+6. Steam Runtime ($runtime_variant) is installed offline if missing. A valid local runtime is preserved.
 7. The runner will then appear in Batocera's Wine/Windows runner list as: $choice
 
 COMPATIBILITY
@@ -2439,22 +2765,28 @@ COMPATIBILITY
 
 IMPORTANT
 ---------
+Installation stops if the runner already exists or the local Steam Runtime is incomplete.
+Wine Vanilla and Wine TKG require UMU 1.4 or later.
 The runner contains Batocera/UMU integration v$INTEGRATION_VERSION and its integrity manifest.
-UMU runners are protected read-only during UMU launches so that a prefix reused across multiple Proton versions cannot modify another runner.
+UMU runners are protected read-only during UMU launches so that a prefix reused across multiple Proton or Wine versions cannot modify another runner.
 Standard Batocera runners (Proton, Wine-TKG, Kron4ek...) are not replaced by this package.
 
 To manage, update, diagnose and export runners, use UMU Runner Toolbox v$TOOLBOX_VERSION or later.
 EOF
 
-    (cd "$pkgroot" && sha256sum install.sh README-FR.txt README-EN.txt payload/* > SHA256SUMS)
     archive="$export_dir/${pkgname}.tar.xz"
     echo "$(i18n creating_final_package)"
-    if create_tar_xz "$work" "$pkgname" "$archive" "-0" && xz -t "$archive"; then
-        hash="$(sha256sum "$archive" | awk '{print $1}')"; printf '%s  %s\n' "$hash" "$(basename "$archive")" > "${archive}.sha256"; size="$(du -h "$archive" | awk '{print $1}')"
+    if (cd "$pkgroot" && sha256sum install.sh README-FR.txt README-EN.txt payload/* > SHA256SUMS) &&
+       create_tar_xz "$work" "$pkgname" "$work/$pkgname.tar.xz" "-0" && xz -t "$work/$pkgname.tar.xz" &&
+       (cd "$work" && sha256sum "$pkgname.tar.xz" > "$pkgname.tar.xz.sha256") &&
+       [ ! -e "${archive}.sha256" ] && [ ! -L "${archive}.sha256" ] &&
+       mv -nT -- "$work/$pkgname.tar.xz" "$archive" && [ ! -e "$work/$pkgname.tar.xz" ] &&
+       mv -nT -- "$work/$pkgname.tar.xz.sha256" "${archive}.sha256" && [ ! -e "$work/$pkgname.tar.xz.sha256" ]; then
+        hash="$(awk '{print $1}' "${archive}.sha256")"; size="$(du -h "$archive" | awk '{print $1}')"
         rm -rf "$work"
         msg "$(i18n package_complete)" "$(i18n package_created "$archive" "$size" "$hash")"
     else
-        rm -rf "$work" "$archive" "${archive}.sha256"; msg "$(i18n export_failed)" "$(i18n package_final_failed)"
+        rm -rf "$work"; msg "$(i18n export_failed)" "$(i18n package_final_failed)"
     fi
 }
 
@@ -2555,7 +2887,7 @@ umu_game_active() {
     # Never clean while UMU itself, our bridge, or an alias under merged-prefixes
     # is in use. The cleaner intentionally prefers a false positive to deleting
     # data belonging to a running game.
-    if pgrep -f '/userdata/system/umu/umu-run|umu-root-runner\.py' >/dev/null 2>&1; then
+    if umu_process_active; then
         return 0
     fi
     if command -v findmnt >/dev/null 2>&1 && findmnt -rn 2>/dev/null | grep -Eq '/userdata/system/umu/(merged-prefixes|materialized-prefixes|gameviews|test7-prefixes|test7-gameviews)/'; then
@@ -2751,7 +3083,7 @@ umu_uninstall_active() {
     if umu_process_active; then
         return 0
     fi
-    if command -v findmnt >/dev/null 2>&1 && findmnt -rn 2>/dev/null | grep -Eq '/userdata/system/umu/(merged-prefixes|materialized-prefixes|gameviews|test7-prefixes|test7-gameviews|compatdata)|/userdata/system/wine/custom/(GE-Proton|GDK-Proton|Proton-CachyOS-|proton-EM-|dwproton-)[^ ]*-UMU'; then
+    if command -v findmnt >/dev/null 2>&1 && findmnt -rn 2>/dev/null | grep -Eq '/userdata/system/umu/(merged-prefixes|materialized-prefixes|gameviews|test7-prefixes|test7-gameviews|compatdata)|/userdata/system/wine/custom/(GE-Proton|GDK-Proton|Proton-CachyOS-|proton-EM-|dwproton-|Wine-Vanilla-|Wine-TKG-)[^ ]*-UMU'; then
         return 0
     fi
     return 1
@@ -3411,21 +3743,30 @@ main_menu() {
 install_runner_cli() {
     local requested="${1:-}" base target
     [ -n "$requested" ] || { echo "Usage: $0 --install-runner <runner>" >&2; return 64; }
+    [[ "$requested" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || return 64
     base="${requested%-UMU}"
     target="$CUSTOM_DIR/${base}-UMU"
-    if [ -e "$target" ]; then
-        if verify_runner_manifest "$target"; then echo "already-installed: ${base}-UMU"; return 0; fi
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        if [ ! -L "$target" ] && verify_runner_manifest "$target"; then echo "already-installed: ${base}-UMU"; return 0; fi
         echo "existing-runner-invalid: ${base}-UMU" >&2
         return 66
     fi
     case "$base" in
         GE-Proton[0-9]*-[0-9]*) install_ge "$base" 1 ;;
         proton-EM-*) install_em "$base" 1 ;;
+        Wine-Vanilla-[0-9]*) install_wine vanilla "${base#Wine-Vanilla-}" "${2:-}" ;;
+        Wine-TKG-[0-9]*) install_wine tkg "${base#Wine-TKG-}" "${2:-}" ;;
         *) i18n cli_runner_unsupported "$requested" >&2; echo >&2; return 65 ;;
     esac
 }
+if [ "${1:-}" = "--list-wine" ]; then
+    case "${2:-}" in
+        vanilla|tkg) wine_catalog list "$2"; exit $? ;;
+        *) echo "Usage: $0 --list-wine vanilla|tkg" >&2; exit 64 ;;
+    esac
+fi
 if [ "${1:-}" = "--install-runner" ]; then
-    install_runner_cli "${2:-}"
+    install_runner_cli "${2:-}" "${3:-}"
     exit $?
 fi
 
@@ -3435,6 +3776,7 @@ cp "$ROOT/hooks/runner-guard.sh" /userdata/system/scripts/umu-runner-guard.sh &&
 sync_pad2key_mapping || log "pad2key_mapping=sync_failed"
 if [ "${UMU_TOOLBOX_INSTALL_SYNC:-0}" = "1" ]; then
     unset UMU_TOOLBOX_INSTALL_SYNC
+    if [ ! -t 0 ]; then UMU_TOOLBOX_SYNC_QUIET=1; fi
     if [ -n "$(installed_runners)" ]; then
         upgrade_integration 1
     else

@@ -163,6 +163,10 @@ def audit(args):
             if args.prefix is None:
                 candidates = [base / 'share/default_pfx' for base in RULES['roots'](runner)]
                 templates = [p for p in candidates if (p / WIN).is_dir()]
+                if not templates and (runner / 'wine-components.json').is_file():
+                    display('  WINE', runner.name, tr('cible uniquement, sans modèle Proton',
+                                                     'destination only, no Proton template'))
+                    continue
                 if not templates:
                     result['incomplete'] += 1
                     display('  SKIP', runner.name, tr('modèle introuvable', 'missing template'))

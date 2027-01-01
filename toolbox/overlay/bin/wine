@@ -4,6 +4,10 @@ set -u
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 RUNNER_DIR="$(cd "$SELF_DIR/.." && pwd)"
 REAL_WINE="$RUNNER_DIR/files/bin/wine"
+IS_WINE_RUNNER=0
+case "${RUNNER_DIR##*/}" in
+    Wine-Vanilla-*-UMU|Wine-TKG-*-UMU) IS_WINE_RUNNER=1 ;;
+esac
 UMU_RUN="/userdata/system/umu/umu-run"
 UMU_HOME="/userdata/system/umu/home"
 UMU_CACHE="/userdata/system/umu/cache"
@@ -50,6 +54,18 @@ runner_manifest_ok() {
     local r="$1" m
     m="$r/umu-batocera/integrity.sha256"
     [ -s "$m" ] || return 2
+    case "${r##*/}" in
+        Wine-Vanilla-*-UMU|Wine-TKG-*-UMU)
+            [ ! -L "$m" ] && [ -x "$r/umu-batocera/wine-entry.py" ] || return 1
+            local file entries
+            entries=$'\n'"$(cut -c67- "$m")"$'\n' || return 1
+            for file in toolmanifest.vdf wine-components.json umu-batocera/wine-entry.py \
+                        files/bin/{wine,wineserver} bin/wine \
+                        graphics/dxvk/{x64,x32}/{dxgi,d3d9,d3d11}.dll \
+                        graphics/vkd3d-proton/{x64,x32}/{d3d12,d3d12core}.dll; do
+                [ -s "$r/$file" ] && [[ "$entries" == *$'\n'"$file"$'\n'* ]] || return 1
+            done ;;
+    esac
     (cd "$r" && sha256sum -c "$m" >/dev/null 2>&1)
 }
 
@@ -129,7 +145,17 @@ unprotect_umu_runners() {
     UMU_PROTECTED_MOUNTS=()
 }
 
-log "===== Batocera UMU runner v3.11.1 ====="
+log "===== Batocera UMU runner v3.12.0-test1 ====="
+if [ "$IS_WINE_RUNNER" = 1 ]; then
+    # The protected runner tree must contain this exact real directory.
+    if [ "$RUNNER_DIR" != "/userdata/system/wine/custom/${RUNNER_DIR##*/}" ] ||
+       [ -L "$RUNNER_DIR" ] || [ ! -s "$RUNNER_DIR/umu-batocera/integrity.sha256" ] ||
+       [ ! -s "$RUNNER_DIR/wine-components.json" ] || [ ! -s "$RUNNER_DIR/toolmanifest.vdf" ]; then
+        log "FATAL: unmanaged Wine runner $RUNNER_DIR"
+        exit 90
+    fi
+    log "compatibility_tool=wine"
+fi
 log "date=$(date -Is 2>/dev/null || date)"
 log "uid=$(id)"
 log "runner=$RUNNER_DIR"
@@ -193,7 +219,7 @@ select_game_exe() {
     [ -d "$start" ] || start="${prefix:-$PWD}"
     [ -d "$start" ] || start="$PWD"
 
-    local title="Choisir l'executable Windows a lancer avec UMU / GE-Proton"
+    local title="Choisir l'executable Windows a lancer avec UMU"
     local selected=""
 
     if command -v yad >/dev/null 2>&1; then
@@ -273,7 +299,13 @@ fi
 if [ -z "$exe" ]; then
     # Pure informational calls do not initialize or migrate a prefix.
     if [ "$#" -eq 1 ]; then
-        case "$1" in --version|--help) exec "$REAL_WINE" "$@" ;; esac
+        case "$1" in --version|--help)
+            if [ "$IS_WINE_RUNNER" = 1 ] && ! runner_manifest_ok "$RUNNER_DIR"; then
+                log "FATAL: integrity mismatch: $RUNNER_DIR"
+                exit 90
+            fi
+            exec "$REAL_WINE" "$@" ;;
+        esac
     fi
     log "mode=fallback-real-wine"
     # wineboot/regedit/winecfg also migrate DLLs. These calls must not bypass
@@ -833,7 +865,8 @@ prepare_materialized_prefix() {
         MATERIALIZED_LOCKED=1
     fi
     [ "${1:-}" != --lock-only ] || return 0
-    if [ -d "$(dirname "$RUNNER_DIR")/../.umu-link-state" ]; then
+    if [ -d "$(dirname "$RUNNER_DIR")/../.umu-link-state" ] ||
+       [ -e "$ORIGINAL_PREFIX_CANON/.umu-wine-graphics" ] || [ -L "$ORIGINAL_PREFIX_CANON/.umu-wine-graphics" ]; then
         python3 -I "$RUNNER_DIR/umu-batocera/prefix-isolation.py" "$ORIGINAL_PREFIX_CANON" \
             --runners "$(dirname "$RUNNER_DIR")" --recover >>"$LOG" 2>&1 || return 1
     fi
@@ -1782,9 +1815,11 @@ if [ -n "$EMBEDDED_PREFIX" ]; then
     # Prevent Proton's initial default_pfx population over an existing bottle.
     # Keep the guard in the compatdata root and also in the mounted pfx for
     # compatibility with Proton variants that inspect either location.
-    touch "$PREFIX/creation_sync_guard"
-    touch "$PFX_MOUNT/creation_sync_guard"
-    touch "$PREFIX/tracked_files"
+    if [ "$IS_WINE_RUNNER" = 0 ]; then
+        touch "$PREFIX/creation_sync_guard"
+        touch "$PFX_MOUNT/creation_sync_guard"
+        touch "$PREFIX/tracked_files"
+    fi
     rm -f "$PREFIX/.umu-standard-prefix"
 else
     touch "$PREFIX/.umu-standard-prefix"
@@ -1794,6 +1829,10 @@ export HOME="$UMU_HOME"
 export XDG_CACHE_HOME="$UMU_CACHE"
 export WINEPREFIX="$PREFIX"
 export PROTONPATH="$RUNNER_DIR"
+if [ "$IS_WINE_RUNNER" = 1 ]; then
+    # UMU must resolve the selected tool's own manifest and Steam Runtime.
+    unset UMU_NO_PROTON RUNTIMEPATH
+fi
 
 UMU_RESOLVER="/userdata/system/umu/toolbox/umu-gameid-resolver.py"
 UMU_DATABASE="/userdata/system/umu/toolbox/data/umu-database.csv"
@@ -1859,7 +1898,7 @@ log "[UMU-Resolver] GAMEID=$GAMEID"
 log "[UMU-Resolver] STORE=$STORE"
 log "[UMU-Resolver] store_policy=$UMU_RESOLVER_POLICY"
 
-export UMU_LOG="\${UMU_LOG:-debug}"
+export UMU_LOG="${UMU_LOG:-debug}"
 
 log "launch_kind=application"
 log "mode=umu-$MODE"
@@ -1940,7 +1979,7 @@ if [ ! -s "$UMU_RUN" ]; then
     log "ERROR: umu-run missing or empty: $UMU_RUN"
     exit 127
 fi
-if [ ! -s "$RUNNER_DIR/proton" ]; then
+if [ "$IS_WINE_RUNNER" = 0 ] && [ ! -s "$RUNNER_DIR/proton" ]; then
     log "ERROR: proton missing or empty: $RUNNER_DIR/proton"
     exit 127
 fi
@@ -2001,6 +2040,17 @@ fi
 # busy merely by this wrapper shell's current working directory.
 if [ "$COMPRESSED_OVERLAY" -eq 1 ] || [ "${WINE_SPLIT_PREFIX:-0}" -eq 1 ]; then
     cd /userdata 2>>"$LOG" || cd / 2>>"$LOG" || true
+fi
+# Never persist temporary DLL links. The inner tool normally restores them
+# itself, but pressure-vessel or Wine may have been stopped abruptly.
+graphics_prefix="${PFX_BIND_SOURCE:-$PREFIX/pfx}"
+if [ -e "$graphics_prefix/.umu-wine-graphics" ] || [ -L "$graphics_prefix/.umu-wine-graphics" ]; then
+    if ! python3 -I "$RUNNER_DIR/umu-batocera/wine-entry.py" --recover "$graphics_prefix" >>"$LOG" 2>&1; then
+        RUNTIME_SAFE_TO_REMOVE=0
+        RUNTIME_RECOVERY_REASON="wine-graphics-restore-failed"
+        log "ERROR: Wine DLL recovery failed, preserving runtime"
+        exit 94
+    fi
 fi
 restore_bound_save || { log "ERROR: direct save verification failed, preserving runtime"; exit 95; }
 cleanup_c_game_path || log "WARNING: C game cleanup incomplete before persistence"

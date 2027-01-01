@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 
 
@@ -64,6 +66,12 @@ MACHINE = {'x86_64-windows': 0x8664, 'i386-windows': 0x14c}
 def module_layout(parts, name):
     """Recognize Wine PE libraries and Proton's per-ABI module directories."""
     layout = parts[1:]
+    if (len(layout) == 4 and layout[0] == 'graphics'
+            and parts[0].startswith(('Wine-Vanilla-', 'Wine-TKG-')) and parts[0].endswith('-UMU')
+            and layout[1] in ('dxvk', 'vkd3d-proton') and layout[2] in ('x32', 'x64')
+            and layout[3].casefold() == name.casefold() and name.lower().endswith('.dll')):
+        arch = 'x86_64-windows' if layout[2] == 'x64' else 'i386-windows'
+        return 'lib', 'wine', layout[1], arch, layout[3]
     if layout[:1] in (('files',), ('dist',)):
         layout = layout[1:]
     # GE 9 stored its ICU links outside wine/. Normalize the provider index
@@ -98,6 +106,11 @@ def provider_candidates(base, arch, group, name):
     # releases select the ABI through lib/ or lib64/ without an arch folder.
     if group == 'icu' and name.casefold() not in ICU_MODULES:
         return
+    if (base.name.startswith(('Wine-Vanilla-', 'Wine-TKG-')) and base.name.endswith('-UMU')
+            and (base / 'wine-components.json').is_file() and group in ('dxvk', 'vkd3d', 'vkd3d-proton')):
+        provider = 'vkd3d-proton' if group == 'vkd3d' else group
+        abi = 'x64' if arch == 'x86_64-windows' else 'x32'
+        yield base / 'graphics' / provider / abi / name.lower()
     for lib in library_dirs(arch):
         yield base / lib / 'wine' / group / arch / name
     legacy = 'lib64' if arch == 'x86_64-windows' else 'lib'
@@ -543,6 +556,12 @@ def isolate(prefix, runners, selected_runner=None, *, materialized=False, defer_
     runners = Path(runners).resolve(strict=True)
     if prefix.is_relative_to(runners):
         raise ValueError('prefix is inside the runner tree')
+    # An interrupted Wine session can leave private graphics links. Restore
+    # them before walking Windows or undoing an older direct session, even
+    # when the next selected runner is Proton. A live Wine lock blocks this.
+    if os.path.lexists(prefix / '.umu-wine-graphics'):
+        subprocess.run([sys.executable, '-I', str(Path(__file__).with_name('wine-entry.py')),
+                        '--recover', str(prefix)], check=True)
     if session is not None and (not selected_runner or materialized or defer_modules or defer_auto):
         raise ValueError('invalid direct session')
     if materialized:
