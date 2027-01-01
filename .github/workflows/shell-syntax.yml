@@ -90,3 +90,40 @@ jobs:
 
       - name: Run regression tests
         run: python3 -m unittest discover -s tests -v
+
+  wine-smoke:
+    # Live upstream artifacts only on the opt-in test branch. PRs run offline.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test-wine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Wine 11.18 archives, prefix creation and graphics restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for family in vanilla tkg; do
+            case "$family" in
+              vanilla) name=Wine-Vanilla-11.18-UMU ;;
+              tkg) name=Wine-TKG-11.18-UMU ;;
+            esac
+            runner="$RUNNER_TEMP/$name"
+            python3 -IB toolbox/helpers/wine-catalog.py stage "$family" 11.18 "$runner"
+            cp -a toolbox/overlay/. "$runner/"
+            cp toolbox/helpers/wine-toolmanifest.vdf "$runner/toolmanifest.vdf"
+            "$runner/files/bin/wine" --version | grep -F 'wine-11.18'
+            export STEAM_COMPAT_DATA_PATH="$RUNNER_TEMP/compat-$family"
+            export WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all
+            mkdir -p "$STEAM_COMPAT_DATA_PATH"
+            timeout 120s xvfb-run -a "$runner/umu-batocera/wine-entry.py" \
+              cmd.exe /c 'echo UMU_WINE_OK' 2>&1 | tee "$runner.log"
+            grep -F 'UMU_WINE_OK' "$runner.log"
+            grep -F 'graphics active' "$runner.log"
+            grep -F 'graphics restored' "$runner.log"
+            test -s "$STEAM_COMPAT_DATA_PATH/pfx/system.reg"
+            test ! -e "$STEAM_COMPAT_DATA_PATH/pfx/.umu-wine-graphics"
+          done
